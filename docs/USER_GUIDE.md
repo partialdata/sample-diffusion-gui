@@ -73,6 +73,9 @@ To blend two compatible Dance Diffusion checkpoints, choose a **Secondary Model*
 ## Save and reuse a take
 
 - **Preview** lists each WAV as it finishes. **Stop** ends the current job and keeps completed files.
+- Switch **Latest Batch** to **History** in Preview to reopen completed takes after restarting. Select a take to see its model, seed, and prompt when available.
+- Click **Keep Take** and give the selected take a name. Vextra saves a copy of its WAV alongside the render settings under the checkout’s `takes/` directory. Switch the Preview view to **Keepers** to browse just the named takes. These copies remain playable if you move or delete the original render.
+- Click **Use Settings** to bring the selected take’s model, seed, and other render settings back into the controls. Click **Save WAV** to export a named keeper to your sample library.
 - **Volume** controls listening level in Preview. **Normalize WAV** and **Extra headroom** change the exported WAV level. With both checked, normalization leaves about 3 dB of peak headroom.
 - **Save WAV** copies the selected take to a location you choose. Vextra also keeps the original generated WAV under **Output Path**, grouped by mode, model or custom batch name, and render batch.
 - **Save Preset** stores the selected take’s render settings and actual seed, even if the run started with seed `-1`. Presets default to the checkout’s `presets/` folder. **Load Preset** restores the settings while keeping your current **Output Path**. Keep the referenced model and input files available to render again.

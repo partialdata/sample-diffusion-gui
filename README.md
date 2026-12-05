@@ -15,7 +15,7 @@ bash scripts/uv-local.sh run --no-sync python scripts/check_environment.py
 
 Use `scripts/uv-local.sh` for this project's uv commands so Python, its packages, caches, and temporary files stay in the checkout. The setup reads `.python-version` and installs from `uv.lock`. The smoke check uses synthetic data. The lock currently covers ARM64 macOS.
 
-Local setup data lives in `.venv/`, `.uv-python/`, `.uv-cache/`, and `tmp/`. These are disposable and can be removed when retiring the checkout. Keep personal checkpoints in `models/`, data in `datasets/`, and generated audio in `output/`. Back those up separately if needed.
+Local setup data lives in `.venv/`, `.uv-python/`, `.uv-cache/`, and `tmp/`. These are disposable and can be removed when retiring the checkout. Keep personal checkpoints in `models/`, data in `datasets/`, generated audio in `output/`, and named keeper copies and take history in `takes/`. Back those up separately if needed.
 
 After setup, open the desktop app with `bash start_unix.sh`. Select a checkpoint from the Model File list or add a local `.ckpt` using the Importer tab. Choose **mps** in Compute Backend to require Metal, then select a mode and click **Generate**. Use the Additional Settings tab to choose source and target audio. The Preview panel selects the first generated WAV so you can play or export it. **Normalize WAV** improves the audition level and is enabled by default. Disable it to preserve raw output levels, and disable **Extra headroom** for unity gain. Application preferences live in the checkout's `config/local-settings.json`.
 

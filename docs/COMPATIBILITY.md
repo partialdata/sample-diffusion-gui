@@ -30,3 +30,5 @@ On the same M4 Max, `scripts.benchmark_render` timed the GWF checkpoint with 65,
 The Growl preset workflow was exercised through the desktop on MPS. The saved preset contained the original prompt and the actual seed for a random take, and loading it restored both with the current output folder. TkDND loaded on native macOS, and simulated drop callbacks accepted source, target, and folder paths containing spaces.
 
 V_IPLMS passed the CPU and MPS regression suite and generated non-silent stereo 48 kHz WAVs with the local GWF checkpoint in all three desktop modes. The desktop smoke test used 65,536 frames and 16 requested steps with seed 42. Variation and Interpolation used noise level 0.7.
+
+A native desktop test verified that a Small SFX render on MPS appeared in History after the app was reopened. Keeping the take saved a playable copy and restored its prompt and seed after the test’s original WAV was removed.

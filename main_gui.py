@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import tempfile
 from threading import Event, Thread
-from tkinter import TclError, filedialog
+from tkinter import TclError, filedialog, simpledialog
 
 import PySimpleGUI as sg
 import yaml
@@ -19,11 +19,13 @@ from utility.render import (
 )
 from utility.stable_audio import SAMPLE_RATE as STABLE_RATE
 from utility.stable_audio import BASE_LABEL, STABLE_MODELS, installed_stable_models
+from utility.take_history import TakeHistory
 from utility.tiny_audio import installed_tiny_models
 
 SETTINGS = ROOT / "config" / "local-settings.json"
 PRESETS = ROOT / "presets"
 WAVE_SHAPES = ("None", "Sine", "Square", "Saw")
+TAKE_VIEWS = ("Latest Batch", "History", "Keepers")
 GROWL = {
     "model": BASE_LABEL, "mode": "Generation", "batch_loop": "1", "batch_size": "1",
     "seed": "-1", "duration": "2", "stable_steps": "50", "normalize": True, "tame": True,
@@ -91,6 +93,10 @@ def take_preset(path, values):
 
 def load_preset(path, output, model_folder):
     preset = json.loads(path.read_text(encoding="utf-8"))
+    return preset_controls(preset, output, model_folder)
+
+
+def preset_controls(preset, output, model_folder):
     if not isinstance(preset, dict) or preset.get("version") != 1 or not isinstance(preset.get("settings"), dict):
         raise ValueError("Choose a Vextra render preset.")
     settings = preset["settings"]
@@ -234,8 +240,11 @@ def build_window(model_folder, *, visible=True):
         [sg.Button("Play"), sg.Button("Save WAV", key="Save"), sg.Button("Save Preset"),
          sg.Button("Locate"), sg.Button("Load As Input"),
          sg.Text("Volume"), sg.Slider((0, 100), default_value=100, orientation="h", key="volume", enable_events=True)],
+        [sg.Combo(TAKE_VIEWS, default_value=TAKE_VIEWS[0], readonly=True, enable_events=True, key="take_view"),
+         sg.Button("Keep Take"), sg.Button("Use Settings")],
         [sg.Tree(sg.TreeData(), headings=[], key="file_tree", show_expanded=True, num_rows=5,
                  expand_x=True, expand_y=True, enable_events=True)],
+        [sg.Text("", key="take_details", size=(80, 3), expand_x=True)],
     ]
     layout = [
         [sg.Frame("Preview", preview, expand_x=True, expand_y=True)],
@@ -312,13 +321,39 @@ def start_job(window, work):
     Thread(target=worker, daemon=True).start()
 
 
-def add_result(window, path):
+def add_result(window, take):
     tree = window["file_tree"]
-    key = str(path)
-    tree.TreeData.insert("", key, path.name, [])
+    key = str(take.original)
+    tree.TreeData.insert("", key, take.title, [])
     tree.add_treeview_data(tree.TreeData.tree_dict[key])
     if len(tree.TreeData.root_node.children) == 1:
         tree.update(select_node_keys=[key])
+        show_take_details(window, take)
+
+
+def show_takes(window, takes):
+    tree = sg.TreeData()
+    displayed = {str(take.original): take for take in takes}
+    for key, take in displayed.items():
+        tree.insert("", key, take.title, [])
+    selected = next(iter(displayed), None)
+    window["file_tree"].update(values=tree, select_node_keys=[selected] if selected else [])
+    show_take_details(window, displayed.get(selected))
+    return displayed
+
+
+def show_take_details(window, take):
+    details = ""
+    if take is not None:
+        settings = take.preset["settings"]
+        model = settings.get("model", "")
+        details = f"{model}  •  Seed {settings.get('seed', '')}"
+        if not take.audio.is_file():
+            details += "  •  WAV missing"
+        prompt = settings.get("text_prompt")
+        if isinstance(model, str) and model in STABLE_MODELS and prompt:
+            details += f"\n{prompt}"
+    window["take_details"].update(details)
 
 
 class AudioPreview:
@@ -375,10 +410,14 @@ def run_gui():
     window = build_window(model_folder)
     preview = AudioPreview()
     cache = RenderModelCache()
+    history = TakeHistory(ROOT)
     cancel = None
     completed = 0
     busy = False
-    takes = {}
+    latest = {}
+    displayed = {}
+    view = TAKE_VIEWS[0]
+    unsaved_history = False
     render_controls = None
     try:
         while True:
@@ -404,12 +443,22 @@ def run_gui():
                 continue
             if event == "job_file":
                 if completed == 0:
-                    window["file_tree"].update(values=sg.TreeData())
-                    takes.clear()
+                    latest.clear()
+                    if view == TAKE_VIEWS[0]:
+                        displayed = show_takes(window, ())
                 completed += 1
                 path = values[event]
-                takes[str(path)] = take_preset(path, render_controls)
-                add_result(window, path)
+                take = history.new_take(path, take_preset(path, render_controls))
+                try:
+                    history.save(take)
+                except OSError:
+                    logging.exception("Could not record take history")
+                    unsaved_history = True
+                key = str(take.original)
+                latest[key] = take
+                if view == TAKE_VIEWS[0] or view == "History":
+                    displayed[key] = take
+                    add_result(window, take)
                 continue
             if event == "job_result":
                 busy = False
@@ -429,16 +478,21 @@ def run_gui():
                     window["status"].update(f"Imported {result.name}")
                 else:
                     prefix = "Stopped • saved" if result.cancelled else "Saved"
-                    window["status"].update(f"{prefix} {result.count} WAV file(s) using {result.backend}")
+                    status = f"{prefix} {result.count} WAV file(s) using {result.backend}"
+                    if unsaved_history:
+                        status += " • History write failed"
+                    window["status"].update(status)
                 continue
 
             selected = values.get("file_tree") or []
+            take = displayed.get(selected[0]) if selected else None
             try:
                 if event == "Generate" and not busy:
                     job = create_job(values, model_folder)
                     render_controls = {key: values[key] for key in DEFAULTS}
                     cancel = Event()
                     completed = 0
+                    unsaved_history = False
                     window["Stop"].update(disabled=False)
                     start_job(window, lambda: render(
                         job, lambda status: window.write_event_value("job_progress", status),
@@ -460,6 +514,12 @@ def run_gui():
                     busy = True
                 elif event == "model":
                     set_model_fields(window, values["model"], model_folder, reset_stable_steps=True)
+                elif event == "take_view":
+                    view = values[event]
+                    takes = latest.values() if view == TAKE_VIEWS[0] else history.load(keepers_only=view == "Keepers")
+                    displayed = show_takes(window, takes)
+                elif event == "file_tree":
+                    show_take_details(window, take)
                 elif event == "Growl Preset":
                     apply_controls(window, growl_controls(model_folder), model_folder)
                     if not busy:
@@ -487,27 +547,47 @@ def run_gui():
                     preview.play_audio(audio, rate)
                     if not busy:
                         window["status"].update(f"Playing {label}")
-                elif event == "Save Preset":
-                    if not selected:
+                elif event in ("Save Preset", "Keep Take", "Use Settings") and take is None:
+                    if not busy:
                         window["status"].update("Select a WAV in Preview first.")
-                        continue
-                    preset = takes[selected[0]]
+                elif event == "Keep Take":
+                    name = simpledialog.askstring("Keep Take", "Name this take", parent=window.TKroot,
+                                                  initialvalue=take.name or take.original.stem)
+                    if name is not None:
+                        kept = history.keep(take, filename_part(name))
+                        key = str(kept.original)
+                        displayed[key] = kept
+                        if key in latest:
+                            latest[key] = kept
+                        window["file_tree"].update(key=key, text=kept.title)
+                        show_take_details(window, kept)
+                        if not busy:
+                            window["status"].update(f"Kept {kept.name}")
+                elif event == "Use Settings":
+                    controls = preset_controls(take.preset, values["output_path"], model_folder)
+                    apply_controls(window, controls, model_folder)
+                    if not busy:
+                        window["status"].update(f"Loaded settings for {take.title}")
+                elif event == "Save Preset":
                     PRESETS.mkdir(exist_ok=True)
                     destination = filedialog.asksaveasfilename(
-                        parent=window.TKroot, initialdir=PRESETS, initialfile=Path(selected[0]).stem + ".json",
+                        parent=window.TKroot, initialdir=PRESETS, initialfile=(take.name or take.original.stem) + ".json",
                         defaultextension=".json", filetypes=[("Vextra preset", "*.json")],
                     )
                     if destination:
-                        Path(destination).write_text(json.dumps(preset, indent=2) + "\n", encoding="utf-8")
+                        Path(destination).write_text(json.dumps(take.preset, indent=2) + "\n", encoding="utf-8")
                         if not busy:
                             window["status"].update(f"Saved preset {Path(destination).stem}")
-                elif selected:
-                    path = Path(selected[0])
+                elif take is not None and event in ("Play", "file_tree_play", "Save", "Locate", "Load As Input"):
+                    path = take.audio
+                    if not path.is_file():
+                        raise ValueError("This take’s WAV is missing. Use Settings to restore its render settings.")
                     if event in ("Play", "file_tree_play"):
                         preview.play(path)
                     elif event == "Save":
                         destination = filedialog.asksaveasfilename(
-                            parent=window.TKroot, initialfile=path.name, defaultextension=".wav",
+                            parent=window.TKroot, initialfile=(take.name or take.original.stem) + ".wav",
+                            defaultextension=".wav",
                             filetypes=[("WAV audio", "*.wav")],
                         )
                         if destination and Path(destination).resolve() != path.resolve():

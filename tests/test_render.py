@@ -11,6 +11,7 @@ from main_gui import DEFAULTS, GROWL, growl_controls, load_preset, source_slice,
 from utility.inference import read_audio, read_ema_weights, write_wav
 from utility.render import RenderModelCache, create_job, import_checkpoint, render, set_export_level
 from utility.stable_audio import BASE_LABEL, POST_TRAINED_LABEL
+from utility.take_history import TakeHistory
 
 
 class CheckpointImportTests(unittest.TestCase):
@@ -115,6 +116,30 @@ class BatchRenderTests(unittest.TestCase):
 
 
 class DesktopWorkflowTests(unittest.TestCase):
+    def test_named_take_reopens_after_the_checkout_moves_and_original_is_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "checkout"
+            output = root / "output"
+            output.mkdir(parents=True)
+            path = output / "01_01_01_42.wav"
+            write_wav(path, torch.full((2, 64), 0.1), 44100)
+            wav = path.read_bytes()
+            preset = take_preset(path, DEFAULTS | GROWL)
+            history = TakeHistory(root)
+            take = history.new_take(path, preset)
+            history.save(take)
+            self.assertEqual(history.load(), [take])
+            self.assertEqual(history.load(keepers_only=True), [])
+
+            history.keep(take, "Talking bass")
+            path.unlink()
+            moved = root.rename(root.with_name("moved"))
+            reopened = TakeHistory(moved).load(keepers_only=True)[0]
+            self.assertEqual(reopened.title, "Talking bass")
+            self.assertEqual(reopened.audio.read_bytes(), wav)
+            self.assertEqual(reopened.preset, preset)
+            self.assertEqual(reopened.original, moved / "output" / path.name)
+
     def test_preset_uses_render_seed_and_current_output_folder(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
