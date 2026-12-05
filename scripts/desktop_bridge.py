@@ -4,6 +4,7 @@ import json
 import logging
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
@@ -24,8 +25,8 @@ LONG_PREVIEW_SECONDS = 30
 
 
 def describe_take(take):
-    path = take.audio.resolve()
-    local = path.is_relative_to(ROOT)
+    file = take.audio.resolve()
+    path = file if file.is_file() else None
     settings = take.preset["settings"]
     model = str(settings.get("model") or "")
     prompt = settings.get("text_prompt")
@@ -33,13 +34,40 @@ def describe_take(take):
     return {
         "id": take.folder.name,
         "title": take.name or prompt.split(".")[0] or take.title,
+        "prompt": prompt,
         "seed": str(settings.get("seed") or ""),
         "model": model,
         "created": take.created // 1_000_000,
         "kept": bool(take.name),
-        "path": str(path) if local and path.is_file() else None,
-        "preview_slice": local and path.is_file() and path.stat().st_size > MAX_PREVIEW_BYTES,
+        "path": str(path) if path else None,
     }
+
+
+def prepare_preview(path, scratch):
+    """Return a path for the local WAV reader and the duration if preview was limited."""
+    path = path.resolve(strict=True)
+    if not path.is_file() or path.suffix.lower() != ".wav":
+        raise ValueError("Choose a take with a WAV file.")
+    size = path.stat().st_size
+    if size <= MAX_PREVIEW_BYTES and path.is_relative_to(ROOT):
+        return path, None
+
+    destination = Path(scratch) / "preview.wav"
+    with TemporaryDirectory(dir=scratch) as stage:
+        staged = Path(stage) / "preview.wav"
+        seconds = None
+        if size <= MAX_PREVIEW_BYTES:
+            shutil.copyfile(path, staged)
+        else:
+            with sf.SoundFile(path) as audio:
+                frames = min(audio.samplerate * LONG_PREVIEW_SECONDS,
+                             (MAX_PREVIEW_BYTES - 4096) // (audio.channels * 2))
+                preview = audio.read(frames, dtype="float32", always_2d=True)
+                sf.write(staged, preview, audio.samplerate, subtype="PCM_16")
+                if frames < audio.frames:
+                    seconds = len(preview) / audio.samplerate
+        staged.replace(destination)
+    return destination, seconds
 
 
 def catalog(folder):
@@ -64,10 +92,11 @@ def controls(values):
                                          for key, value in values.items()):
         raise ValueError("Invalid Studio settings.")
     settings = DEFAULTS | values
-    output = (ROOT / settings["output_path"]).resolve()
-    if not output.is_relative_to(ROOT) or output == ROOT:
-        raise ValueError("Choose an output folder inside the Vextra project.")
-    return settings | {"output_path": str(output.relative_to(ROOT))}
+    output = settings["output_path"].strip()
+    if not output:
+        raise ValueError("Choose an output folder.")
+    path = (ROOT / Path(output).expanduser()).resolve()
+    return settings | {"output_path": str(path.relative_to(ROOT) if path.is_relative_to(ROOT) else path)}
 
 
 def serve(stream):
@@ -77,7 +106,8 @@ def serve(stream):
     history = TakeHistory(ROOT)
     preferences = ROOT / "config" / "local-studio-settings.json"
     defaults = DEFAULTS | {"device": "mps", "text_prompt": GROWL["text_prompt"]}
-    model_folder = ROOT / yaml.safe_load((ROOT / "config" / "guiconfig.yaml").read_text())["model_folder"]
+    config = yaml.safe_load((ROOT / "config" / "guiconfig.yaml").read_text(encoding="utf-8"))
+    model_folder = ROOT / config["model_folder"]
     scratch = TemporaryDirectory(prefix="studio-audition-", dir=ROOT / "tmp")
     takes = {take.folder.name: take for take in history.load()}
     thread = None
@@ -126,19 +156,22 @@ def serve(stream):
 
     try:
         for line in sys.stdin:
+            request = None
             command = None
             try:
                 request = json.loads(line)
                 command = request["command"]
                 if command == "workspace":
                     try:
-                        saved = controls(json.loads(preferences.read_text(encoding="utf-8")))
-                    except (OSError, ValueError):
+                        path = preferences if preferences.exists() else preferences.with_name("local-settings.json")
+                        saved = controls(defaults | json.loads(path.read_text(encoding="utf-8")))
+                    except (OSError, TypeError, ValueError):
                         saved = None
                     with takes_lock:
-                        recent = [item for take in takes.values() if (item := describe_take(take))["path"]]
+                        recent = [describe_take(take) for take in takes.values()]
                     recent.sort(key=lambda item: item["created"], reverse=True)
-                    emit("workspace", models=catalog(model_folder), takes=recent, defaults=defaults, settings=saved)
+                    emit("workspace", models=catalog(model_folder), takes=recent, defaults=defaults, settings=saved,
+                         stay_on_top=bool(config.get("stay_on_top", False)))
                 elif command == "preferences":
                     with TemporaryDirectory(dir=preferences.parent) as stage:
                         staged = Path(stage) / preferences.name
@@ -165,21 +198,14 @@ def serve(stream):
                 elif command == "preview_take":
                     with takes_lock:
                         take = takes[request["id"]]
-                    path = take.audio.resolve()
-                    if not path.is_relative_to(ROOT):
-                        raise ValueError("Import the WAV into the project before previewing it.")
-                    with sf.SoundFile(path) as audio:
-                        # Limit both the number of seconds and the IPC payload size.
-                        frames = min(audio.samplerate * LONG_PREVIEW_SECONDS,
-                                     (MAX_PREVIEW_BYTES - 4096) // (audio.channels * 2))
-                        preview = audio.read(frames, dtype="float32", always_2d=True)
-                        rate = audio.samplerate
-                    with TemporaryDirectory(dir=scratch.name) as stage:
-                        staged = Path(stage) / "preview.wav"
-                        sf.write(staged, preview, rate, subtype="PCM_16")
-                        destination = Path(scratch.name) / "preview.wav"
-                        staged.replace(destination)
-                    emit("preview_take", id=request["id"], path=str(destination), seconds=len(preview) / rate)
+                    path, seconds = prepare_preview(take.audio, scratch.name)
+                    emit("preview_take", request_id=request["request_id"], path=str(path), seconds=seconds)
+                elif command == "reveal_take":
+                    with takes_lock:
+                        take = takes[request["id"]]
+                    path = take.audio.resolve(strict=True)
+                    if sys.platform == "darwin":
+                        subprocess.run(["/usr/bin/open", "-R", str(path)], check=True)
                 elif command == "generate":
                     if thread is not None and thread.is_alive():
                         raise ValueError("A render is already running.")
@@ -201,7 +227,7 @@ def serve(stream):
                         write_wav(staged, samples, rate)
                         path = Path(scratch.name) / ("target.wav" if target else "source.wav")
                         staged.replace(path)
-                    emit("audition", path=str(path), title=label)
+                    emit("audition", request_id=request["request_id"], path=str(path), title=label)
                 elif command in ("restore", "load_preset"):
                     if command == "restore":
                         with takes_lock:
@@ -235,7 +261,7 @@ def serve(stream):
                     with takes_lock:
                         take = takes.get(request["id"])
                         if take is None or describe_take(take)["path"] is None:
-                            raise ValueError("Select a take with a local WAV.")
+                            raise ValueError("Select a take with a WAV.")
                         name = filename_part(request["name"])
                         if len(name) > 90:
                             raise ValueError("Use a name of at most 90 characters.")
@@ -244,8 +270,9 @@ def serve(stream):
                     emit("kept", take=describe_take(take))
                 else:
                     raise ValueError("Unknown desktop command.")
-            except (KeyError, AttributeError, TypeError, ValueError, OSError, RuntimeError) as error:
-                emit("error", request=command, message=str(error))
+            except (KeyError, AttributeError, TypeError, ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+                emit("error", request=command, request_id=request.get("request_id") if isinstance(request, dict) else None,
+                     message=str(error))
     finally:
         if stop is not None:
             stop.set()

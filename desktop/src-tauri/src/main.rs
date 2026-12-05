@@ -27,6 +27,10 @@ enum Request {
     },
     PreviewTake {
         id: String,
+        request_id: u64,
+    },
+    RevealTake {
+        id: String,
     },
     Preferences {
         settings: Value,
@@ -37,6 +41,7 @@ enum Request {
     Audition {
         settings: Value,
         target: bool,
+        request_id: u64,
     },
     ImportModel {
         path: PathBuf,
@@ -96,6 +101,14 @@ impl Worker {
         thread::spawn(move || {
             for line in BufReader::new(output).lines().map_while(Result::ok) {
                 if let Ok(message) = serde_json::from_str::<Value>(&line) {
+                    if message["event"] == "workspace" {
+                        if let (Some(value), Some(window)) = (
+                            message["stay_on_top"].as_bool(),
+                            app.get_webview_window("main"),
+                        ) {
+                            let _ = window.set_always_on_top(value);
+                        }
+                    }
                     let _ = app.emit(ENGINE_EVENT, message);
                 }
             }
@@ -210,11 +223,17 @@ enum Picker {
 #[tauri::command]
 async fn pick_path(
     app: AppHandle,
+    engine: State<'_, Engine>,
     kind: Picker,
     name: Option<String>,
 ) -> Result<Option<PathBuf>, String> {
+    let presets = engine.root.join("presets");
     tauri::async_runtime::spawn_blocking(move || {
-        let dialog = app.dialog().file();
+        let mut dialog = app.dialog().file();
+        if matches!(kind, Picker::Preset | Picker::SavePreset) {
+            fs::create_dir_all(&presets).map_err(|error| error.to_string())?;
+            dialog = dialog.set_directory(presets);
+        }
         let choice = match kind {
             Picker::Audio => dialog
                 .add_filter("Audio", &["wav", "flac", "ogg", "aif", "aiff", "mp3"])
@@ -246,24 +265,6 @@ async fn pick_path(
     .map_err(|error| error.to_string())?
 }
 
-#[cfg(target_os = "macos")]
-#[tauri::command]
-fn reveal_take(engine: State<'_, Engine>, path: PathBuf) -> Result<(), String> {
-    let path = local_wav(&engine.root, path)?;
-    Command::new("/usr/bin/open")
-        .arg("-R")
-        .arg(path)
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    Ok(())
-}
-
-#[cfg(not(target_os = "macos"))]
-#[tauri::command]
-fn reveal_take(_path: PathBuf) -> Result<(), String> {
-    Err("Finder is available on macOS.".into())
-}
-
 #[tauri::command]
 async fn take_audio(engine: State<'_, Engine>, path: PathBuf) -> Result<Response, String> {
     let root = engine.root.clone();
@@ -287,7 +288,6 @@ fn main() {
             engine_request,
             take_audio,
             pick_path,
-            reveal_take,
             system_snapshot
         ])
         .build(tauri::generate_context!())

@@ -20,17 +20,17 @@ With the [Studio environment](../README.md#vextra-studio-development) set up, do
 | --- | --- |
 | **Text to sound** | Choose Stable Audio 3, enter a prompt, and set the duration. **Growl preset** selects the installed Small SFX profile and sets up a two-second, single-take render. **Reese** and **Metallic** fill in example prompts. |
 | **Checkpoint generation** | Choose a Dance Diffusion checkpoint to generate without a source. |
-| **WAV variation** | Choose a Dance Diffusion checkpoint, then choose or drop a source audio file or folder. You can also use a generated Sine, Square, or Saw tone. **Preview source** loads the exact slice into Preview for playback. |
-| **Blend two sounds** | Choose a Dance Diffusion checkpoint, then add a source and target. Set **Blend count** to `1` for a midpoint or `3` for both endpoints plus a midpoint. Use **Preview source** and **Preview target** to audition the slices. |
+| **WAV variation** | Choose a Dance Diffusion checkpoint, then choose or drop a source audio file or folder. You can also use a generated Sine, Square, or Saw tone. **Play source slice** auditions the exact segment fed into the render. |
+| **Blend two sounds** | Choose a Dance Diffusion checkpoint, then add a source and target. Set **Blend count** to `1` for a midpoint or `3` for both endpoints plus a midpoint. Use **Play source slice** and **Play target slice** to audition each one. |
 | **Drum one-shot** | Choose one of the installed Tiny Audio Diffusion drum models. |
 
-Click **Generate sound**. **Advanced** holds the sampler, steps, backend, batch settings, crop offset, checkpoint merging, and export level controls where the model supports them. Studio defaults to Metal and writes inside the project’s `output/` folder unless you choose another project folder. Leave **Seed** blank or use `-1` for a different take.
+Click **Generate sound**. **Advanced** holds the sampler, steps, backend, batch settings, crop offset, checkpoint merging, and export level controls where the model supports them. Studio defaults to Metal and writes to the project’s `output/` folder. Set **Output folder** to render directly to another folder, including a sample drive. Leave **Seed** blank or use `-1` for a different take. In **Checkpoint generation** and **Drum one-shot**, **Tone audition** lets you preview synth notes independently of a render.
 
 The bars beside the render status move while a job is active. The text shows the current stage and how many WAVs are saved when the renderer reports a total. Click the backend badge in the top right for system details. Opening it or clicking **Refresh** takes a single sample of CPU and resident memory for the renderer and its child processes.
 
-Click **Play** in Preview after the waveform loads. Drag the seek slider or use its arrow keys to move through the take. Name a take and click **Keep** to store its WAV in `takes/`. **Take actions** has **Use settings**, **Use as input**, **Save WAV**, **Save preset**, and **Show in Finder**. Use **Load preset** in Generate to restore a saved preset. Expand **Import checkpoint** below Generate to import a local Dance Diffusion `.ckpt`.
+Click **Play** in Preview after the waveform loads, or double-click a take to play it directly. Drag the seek slider or use its arrow keys to move through the take. Name a take and click **Keep** to store its WAV in `takes/`. **Take actions** has **Use settings**, **Use as input**, **Save WAV**, **Save preset**, and **Show in Finder**. **Load preset** and **Save preset** start in the project’s `presets/` folder. Expand **Import checkpoint** below Generate to import a local Dance Diffusion `.ckpt`.
 
-Use **Import WAV** in **Takes** to copy an older or external WAV into **Keepers**. **Use as input** sends that copy to WAV variation. Large files get a short preview, while reuse and export use the full WAV.
+**Recent** includes takes from the original UI, including WAVs stored outside the project. If the original WAV is gone, **Use settings** can still restore its render controls. Use **Import WAV** to bring a WAV with no take history into **Keepers**. Large files get a short preview, while reuse and export use the full WAV.
 
 The original desktop remains available from `bash start_unix.sh`. The controls described below refer to that interface.
 

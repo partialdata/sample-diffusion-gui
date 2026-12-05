@@ -98,11 +98,18 @@
   }
 </script>
 
-{#snippet numberField(key: NumberField, label: string, min = 1, step = 1, max?: number)}
+{#snippet numberField(key: NumberField, label: string, min = 1, step: number | "any" = 1, max?: number)}
   <div>
     <label for={key}>{label}</label>
     <input id={key} type="number" {min} {max} {step} required value={settings[key]}
       oninput={event => settings[key] = event.currentTarget.value}>
+  </div>
+{/snippet}
+
+{#snippet waveFields()}
+  <div class="studio-fields">
+    <div><label for="wave-notes">Wave notes</label><input id="wave-notes" bind:value={settings.gen_keys}></div>
+    {@render numberField("gen_amp", "Wave amplitude (%)", 0, "any")}
   </div>
 {/snippet}
 
@@ -147,7 +154,7 @@
       {/each}
     </div>
   </div>
-  {@render numberField("duration", "Duration (s)", 0.1, 0.1, 120)}
+  {@render numberField("duration", "Duration (s)", 0.1, "any", 120)}
 {:else if hasSource}
   <div>
     <label for="wave-source">Source</label>
@@ -160,18 +167,15 @@
     {@render fileField("audio_source", "Source audio", "Choose file")}
     {#if !hasTarget}{@render fileField("audio_source_folder", "Variation folder", "Choose folder")}{/if}
   {:else}
-    <div class="studio-fields">
-      <div><label for="wave-notes">Wave notes</label><input id="wave-notes" bind:value={settings.gen_keys}></div>
-      {@render numberField("gen_amp", "Wave amplitude (%)", 0, 0.1)}
-    </div>
+    {@render waveFields()}
   {/if}
   {#if hasTarget}{@render fileField("audio_target", "Target audio", "Choose file")}{/if}
   <div class="ideas">
-    <button type="button" onclick={() => audition(false)} disabled={settings.gen_wave === "None" && !settings.audio_source && (!settings.audio_source_folder || hasTarget)}>Preview source</button>
-    {#if hasTarget}<button type="button" onclick={() => audition(true)} disabled={!settings.audio_target}>Preview target</button>{/if}
+    <button type="button" onclick={() => audition(false)} disabled={settings.gen_wave === "None" && !settings.audio_source && (!settings.audio_source_folder || hasTarget)}>Play source slice</button>
+    {#if hasTarget}<button type="button" onclick={() => audition(true)} disabled={!settings.audio_target}>Play target slice</button>{/if}
   </div>
   <div class="studio-fields">
-    {@render numberField("noise_level", "Noise level", 0.01, 0.01, 1)}
+    {@render numberField("noise_level", "Noise level", 0, "any", 1)}
     {#if hasTarget}{@render numberField("interpolations_linear", "Blend count")}{/if}
   </div>
 {/if}
@@ -208,10 +212,23 @@
             {#each choices as item}<option value={item.id}>{item.id}</option>{/each}
           </select>
         </div>
-        {#if settings.secondary_model}{@render numberField("merge_ratio", "Merge ratio", 0, 0.01, 1)}{/if}
+        {#if settings.secondary_model}{@render numberField("merge_ratio", "Merge ratio", 0, "any", 1)}{/if}
       </div>
     {/if}
-    {@render fileField("output_path", "Project output folder", "Choose folder")}
+    {#if model?.kind !== "stable" && !hasSource}
+      <div>
+        <label for="wave-source">Tone audition</label>
+        <select id="wave-source" bind:value={settings.gen_wave}>
+          <option value="None">None</option>
+          {#each ["Sine", "Square", "Saw"] as shape}<option value={shape}>{shape} wave</option>{/each}
+        </select>
+      </div>
+      {#if settings.gen_wave !== "None"}
+        {@render waveFields()}
+        <button type="button" onclick={() => audition(false)}>Preview keys</button>
+      {/if}
+    {/if}
+    {@render fileField("output_path", "Output folder", "Choose folder")}
     <div class="checks">
       <label><input type="checkbox" bind:checked={settings.normalize}> Normalize WAV</label>
       <label><input type="checkbox" bind:checked={settings.tame}> Extra headroom</label>

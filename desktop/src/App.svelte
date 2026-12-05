@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { pickPath, readAudio, reveal, send, subscribe, type Message, type Model, type Settings, type Take } from "./bridge";
+  import { pickPath, readAudio, send, subscribe, type Message, type Model, type Settings, type Take } from "./bridge";
   import { PreviewAudio } from "./preview-audio";
   import Waveform from "./Waveform.svelte";
   import RenderControls from "./RenderControls.svelte";
@@ -38,6 +38,7 @@
   let playing = $state(false);
   let previewError = $state("");
   let selection = 0;
+  let playOnLoad = false;
   let playbackFrame: number | undefined;
   let lastTransportUpdate = 0;
 
@@ -85,8 +86,8 @@
         ready = true;
         models = message.models;
         takes = message.takes;
-        settings = message.settings && models.some(item => item.id === message.settings?.model)
-          ? message.settings : applyModel(message.defaults, models[0]?.id ?? "");
+        const saved = message.settings ?? message.defaults;
+        settings = models.some(item => item.id === saved.model) ? saved : applyModel(saved, models[0]?.id ?? "");
         status = models.length ? "Ready" : "No models found in the project.";
         if (takes[0]) void selectTake(takes[0]);
         break;
@@ -129,16 +130,16 @@
         status = "WAV imported into Keepers";
         break;
       case "preview_take":
-        if (selected?.id === message.id) {
-          previewSeconds = message.seconds;
-          void loadPreview(message.path);
+        if (message.request_id === selection) {
+          previewSeconds = message.seconds ?? 0;
+          void loadPreview(message.path, message.request_id);
         }
         break;
       case "audition":
-        selected = null;
-        previewSeconds = 0;
-        auditionTitle = message.title;
-        void loadPreview(message.path);
+        if (message.request_id === selection) {
+          auditionTitle = message.title;
+          void loadPreview(message.path, message.request_id);
+        }
         break;
       case "imported":
         importing = false;
@@ -168,7 +169,13 @@
         if (message.request === "keep") saving = false;
         if (message.request === "import_model") importing = false;
         if (message.request === "import_wav") importingWav = false;
-        if (message.request === "preview_take") loading = false;
+        if (message.request === "preview_take" || message.request === "audition") {
+          if (message.request_id === selection) {
+            loading = false;
+            previewError = message.message;
+          }
+          break;
+        }
         report(message.message);
         break;
       case "offline":
@@ -199,36 +206,43 @@
     };
   });
 
-  async function selectTake(take: Take) {
+  async function selectTake(take: Take, autoplay = false) {
     auditionTitle = "";
-    previewSeconds = 0;
     selected = take;
     name = take.kept ? take.title : "";
-    if (!take.preview_slice) return loadPreview(take.path);
-    void loadPreview(null);
-    loading = true;
+    const request = beginPreview(autoplay);
+    if (!take.path) {
+      previewError = "This take’s WAV is missing. Use settings to restore the render.";
+      loading = false;
+      return;
+    }
     try {
-      await send({ command: "preview_take", id: take.id });
+      if (autoplay) await audio.preparePlayback();
+      if (request === selection) await send({ command: "preview_take", id: take.id, request_id: request });
     } catch (error) {
-      if (selected?.id === take.id) {
+      if (request === selection) {
         loading = false;
         previewError = String(error);
       }
     }
   }
 
-  async function loadPreview(path: string | null) {
+  function beginPreview(autoplay: boolean) {
     const request = ++selection;
+    playOnLoad = autoplay;
     audio.setBuffer();
     stopTracking();
     position = length = 0;
+    previewSeconds = 0;
     paintProgress(0);
     peaks = [];
     playing = false;
     previewError = "";
-    loading = Boolean(path);
-    if (!path) return;
+    loading = true;
+    return request;
+  }
 
+  async function loadPreview(path: string, request: number) {
     try {
       const bytes = await readAudio(path);
       if (request !== selection) return;
@@ -245,6 +259,7 @@
       audio.setBuffer(decoded);
       length = decoded.duration;
       peaks = values;
+      if (playOnLoad) await togglePlayback();
     } catch (error) {
       if (request === selection) previewError = String(error);
     } finally {
@@ -270,10 +285,18 @@
 
   async function audition(target: boolean) {
     if (!settings) return;
+    const controls = { ...settings };
+    selected = null;
+    auditionTitle = "";
+    const request = beginPreview(true);
     try {
-      await send({ command: "audition", settings, target });
+      await audio.preparePlayback();
+      if (request === selection) await send({ command: "audition", settings: controls, target, request_id: request });
     } catch (error) {
-      report(error);
+      if (request === selection) {
+        loading = false;
+        previewError = String(error);
+      }
     }
   }
 
@@ -318,9 +341,9 @@
 
   async function exportTake(asPreset: boolean) {
     const take = selected;
-    if (!take?.path) return;
+    if (!take || (!asPreset && !take.path)) return;
     try {
-      const base = take.kept ? take.title : take.path.split(/[\\/]/).at(-1)?.replace(/\.wav$/i, "") ?? "Take";
+      const base = take.kept ? take.title : take.path?.split(/[\\/]/).at(-1)?.replace(/\.wav$/i, "") ?? take.title;
       const path = await pickPath(asPreset ? "save_preset" : "save_wav", base + (asPreset ? ".json" : ".wav"));
       if (path) await send({ command: asPreset ? "save_preset" : "export_wav", id: take.id, path });
     } catch (error) {
@@ -339,7 +362,7 @@
 
   async function locate() {
     try {
-      if (selected?.path) await reveal(selected.path);
+      if (selected?.path) await send({ command: "reveal_take", id: selected.id });
     } catch (error) {
       report(error);
     }
@@ -478,7 +501,7 @@
       <section class="panel preview" bind:this={preview} aria-labelledby="preview-heading">
         <h2 id="preview-heading">Preview</h2>
         {#if selected}
-          <p class="current" title={selected.title}>{selected.title}</p>
+          <p class="current" title={selected.prompt || selected.title}>{selected.title}</p>
           {#if selected.model || selected.seed}
             <p class="take-meta">{[selected.model, selected.seed ? `Seed ${selected.seed}` : ""].filter(Boolean).join(" · ")}</p>
           {/if}
@@ -516,10 +539,10 @@
               <summary>Take actions</summary>
               <div class="ideas">
                 <button type="button" disabled={!selected.model} onclick={restoreTake}>Use settings</button>
-                <button type="button" onclick={useAsInput} disabled={!models.some(item => item.kind === "dance")}>Use as input</button>
-                <button type="button" onclick={() => exportTake(false)}>Save WAV</button>
+                <button type="button" onclick={useAsInput} disabled={!selected.path || !models.some(item => item.kind === "dance")}>Use as input</button>
+                <button type="button" disabled={!selected.path} onclick={() => exportTake(false)}>Save WAV</button>
                 <button type="button" disabled={!selected.model} onclick={() => exportTake(true)}>Save preset</button>
-                <button type="button" onclick={locate}>Show in Finder</button>
+                <button type="button" disabled={!selected.path} onclick={locate}>Show in Finder</button>
               </div>
             </details>
           {/if}
@@ -554,7 +577,7 @@
             {#each visibleTakes as take (take.id)}
               <li>
                 <button type="button" class="take-row" aria-pressed={take.id === selected?.id}
-                  onclick={() => selectTake(take)}>
+                  onclick={() => selectTake(take)} ondblclick={() => selectTake(take, true)}>
                   <span class="take-name">{take.title}</span>
                   {#if take.kept}<span class="kept">Kept</span>{/if}
                   <span class="take-date">{new Date(take.created).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>

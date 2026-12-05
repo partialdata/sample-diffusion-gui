@@ -15,6 +15,11 @@ export class PreviewAudio {
     return this.context.decodeAudioData(bytes);
   }
 
+  preparePlayback() {
+    this.context ??= new AudioContext();
+    return this.context.resume();
+  }
+
   setVolume(volume: number) {
     this.volume = volume;
     if (this.output && this.context) this.output.gain.setTargetAtTime(volume, this.context.currentTime, 0.01);
