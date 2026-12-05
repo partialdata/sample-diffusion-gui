@@ -23,7 +23,7 @@ from utility.inference import (
     write_wav,
 )
 from utility.stable_audio import SAMPLE_RATE as STABLE_RATE
-from utility.stable_audio import STABLE_MODELS, StablePrompt, installed_stable_models, render_stable
+from utility.stable_audio import STABLE_MODELS, StablePrompt, StableWorker, installed_stable_models, render_stable
 from utility.tiny_audio import TinyCheckpoint, generate_tiny, installed_tiny_models, load_tiny
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -198,9 +198,15 @@ class RenderModelCache:
 
     def __init__(self):
         self.entry = None
+        self.stable_worker = StableWorker(ROOT)
 
     def clear(self):
         self.entry = None
+        self.stable_worker.close()
+
+    def render_stable(self, job, backend, output, progress, file_ready, cancel):
+        self.entry = None
+        return self.stable_worker.render(job, backend, output, progress, file_ready, cancel)
 
     def load(self, job, backend, progress):
         paths = [job.model]
@@ -245,11 +251,12 @@ def render(job, progress, *, cancel=None, file_ready=None, cache=None):
     try:
         check_cancel()
         if job.stable:
-            if cache is not None:
-                cache.clear()
             job.output.mkdir(parents=True, exist_ok=True)
             output = Path(tempfile.mkdtemp(prefix="batch-", dir=job.output))
-            count, stopped = render_stable(ROOT, job, backend, output, progress, file_ready, cancel)
+            if cache is None:
+                count, stopped = render_stable(ROOT, job, backend, output, progress, file_ready, cancel)
+            else:
+                count, stopped = cache.render_stable(job, backend, output, progress, file_ready, cancel)
             return RenderResult(str(backend.device), count, stopped)
         if cache is None:
             cache = RenderModelCache()

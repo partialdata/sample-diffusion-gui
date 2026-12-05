@@ -19,7 +19,7 @@ Local setup data lives in `.venv/`, `.uv-python/`, `.uv-cache/`, and `tmp/`. The
 
 After setup, open the desktop app with `bash start_unix.sh`. Select a checkpoint from the Model File list or add a local `.ckpt` using the Importer tab. Choose **mps** in Compute Backend to require Metal, then select a mode and click **Generate**. Use the Additional Settings tab to choose source and target audio. The Preview panel selects the first generated WAV so you can play or export it. **Normalize WAV** improves the audition level and is enabled by default. Disable it to preserve raw output levels, and disable **Extra headroom** for unity gain. Application preferences live in the checkout's `config/local-settings.json`.
 
-During a batch, the status line shows how many WAVs have been saved and Preview lists each file as it finishes. Click **Stop** to end the current job and keep the completed WAVs. Dance Diffusion and Tiny Audio Diffusion reuse the last loaded checkpoint between renders on the same backend.
+During a batch, the status line shows how many WAVs have been saved and Preview lists each file as it finishes. Click **Stop** to end the current job and keep the completed WAVs. Closing the window also stops an active render and keeps completed files. Vextra reuses the last loaded checkpoint across renders on the same backend, including Stable Audio.
 
 Drop a file onto **Input Audio Path** or **Interpolation Target**, or drop a folder onto **Input Folder for Variation**. Use **Play Source Slice** and **Play Target Slice** to hear the audio that goes into inference at the current crop offset and chunk size. The offset is measured in frames after resampling to the model sample rate. For a variation folder, the preview plays the first eligible file in filename order.
 
@@ -49,12 +49,14 @@ Add `--source inputs/source.wav` for a variation. For interpolation, also add `-
 
 Run the synthetic CPU tests with `bash scripts/uv-local.sh run --offline --no-sync python -m unittest discover -s tests -v`. Set `TEST_MPS=1` for the same suite in a shell with Metal access.
 
-To measure checkpoint loading, denoising, and WAV export across cold and warm runs, use:
+To compare CPU and Metal on GWF, including checkpoint loading, denoising, WAV export, and memory, run:
 
 ```sh
 bash scripts/uv-local.sh run --offline --locked python -m scripts.benchmark_render \
-  models/gwf-440k_48000_65536.ckpt --device mps
+  models/gwf-440k_48000_65536.ckpt --compare --threads 16
 ```
+
+Use `--device mps` for a Metal-only run or add `--json` to capture the per-phase measurements. See the [benchmark method and results](docs/BENCHMARKS.md).
 
 ### Original toolkit features
 

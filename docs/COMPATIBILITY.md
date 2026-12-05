@@ -25,10 +25,14 @@ The trained checkpoint passed restricted CPU deserialization and exact model key
 
 On December 5, 2026, the desktop showed the first Tiny Audio WAV during a ten-render MPS batch. Stop cancelled the rest and kept the completed clip. The CPU and MPS regression suite passed 11 tests, including checks for cancellation during a denoising loop and cache invalidation when a checkpoint changes.
 
-On the same M4 Max, `scripts.benchmark_render` timed the GWF checkpoint with 65,536 frames, 32 DDIM steps, and seed 42. With GPU synchronization at each timing boundary, the cold load took 0.962 s and both cached lookups took about 0.1 ms. Denoising took 6.76–6.90 s and WAV export took 4.1–5.3 ms across the three runs.
+The GWF benchmark compares CPU and MPS in separate processes on the same M4 Max and reports timing and memory by render phase. See the [benchmark method and measured results](BENCHMARKS.md).
 
 The Growl preset workflow was exercised through the desktop on MPS. The saved preset contained the original prompt and the actual seed for a random take, and loading it restored both with the current output folder. TkDND loaded on native macOS, and simulated drop callbacks accepted source, target, and folder paths containing spaces.
 
 V_IPLMS passed the CPU and MPS regression suite and generated non-silent stereo 48 kHz WAVs with the local GWF checkpoint in all three desktop modes. The desktop smoke test used 65,536 frames and 16 requested steps with seed 42. Variation and Interpolation used noise level 0.7.
 
 A native desktop test verified that a Small SFX render on MPS appeared in History after the app was reopened. Keeping the take saved a playable copy and restored its prompt and seed after the test’s original WAV was removed.
+
+Two consecutive desktop renders with the same Small SFX checkpoint and seed reused one Metal worker and produced identical WAVs. Closing the desktop released the worker. A separate native MPS test confirmed that stopping a batch kept its completed WAV and that switching checkpoints loaded a new worker.
+
+During an active Small SFX batch, the native window Close action stopped the job, preserved the completed WAV and its History entry, and released the worker. In a separate forced-crash test, killing the controlling process during inference caused the Metal worker to exit and remove its temporary staging folder. The completed WAV remained readable.

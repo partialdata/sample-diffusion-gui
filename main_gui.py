@@ -414,6 +414,7 @@ def run_gui():
     cancel = None
     completed = 0
     busy = False
+    closing = False
     latest = {}
     displayed = {}
     view = TAKE_VIEWS[0]
@@ -424,10 +425,13 @@ def run_gui():
             event, values = window.read()
             if event in (sg.WIN_CLOSED, sg.WINDOW_CLOSE_ATTEMPTED_EVENT):
                 if busy and event != sg.WIN_CLOSED:
+                    closing = True
                     if cancel is not None:
-                        window["status"].update("Use Stop to cancel the render before closing.")
+                        cancel.set()
+                        window["Stop"].update(disabled=True)
+                        window["status"].update(f"Stopping before closing… {completed} saved")
                     else:
-                        window["status"].update("Wait for the import to finish before closing.")
+                        window["status"].update("Finishing import before closing…")
                     continue
                 if values:
                     save_settings(values)
@@ -463,6 +467,9 @@ def run_gui():
             if event == "job_result":
                 busy = False
                 cancel = None
+                if closing:
+                    save_settings(values)
+                    break
                 window["Generate"].update(disabled=False)
                 window["Stop"].update(disabled=True)
                 window["Import"].update(disabled=False)
@@ -482,6 +489,8 @@ def run_gui():
                     if unsaved_history:
                         status += " • History write failed"
                     window["status"].update(status)
+                continue
+            if closing:
                 continue
 
             selected = values.get("file_tree") or []
@@ -610,6 +619,11 @@ def run_gui():
             except (RuntimeError, ValueError, OSError) as error:
                 sg.popup_error(str(error), title="Vextra")
     finally:
+        if cancel is not None:
+            cancel.set()
+            cache.stable_worker.abort()
+        else:
+            cache.clear()
         window.close()
 
 

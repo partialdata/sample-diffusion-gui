@@ -37,6 +37,8 @@ For a fresh checkout, follow the [Apple Silicon setup](../README.md#apple-silico
 
 **Prompt** changes the type and character of the sound. **Seed** changes the take. To hear four takes of one prompt, keep the prompt, set **Seed** to `-1`, **Batch Loop** to **4**, and **Internal Batch Size** to **1**. To compare prompt edits, keep a fixed seed and change one phrase at a time.
 
+Repeated renders on the same Stable Audio model and backend reuse the loaded weights. The status line shows **Using loaded Stable Audio** on a repeat render. Stopping a Stable Audio job or rendering with a different model or backend means the next render loads its checkpoint again.
+
 There are two Small SFX entries. **Stable Audio 3 — Small SFX** is the post-trained model for direct generation, using the **Ping-pong** sampler. **Stable Audio 3 — Small SFX (Base)** uses **Euler** and starts at **50 Stable Audio Steps**. Base can still open presets saved with that model. Both use text prompts in Vextra. The source WAV and **Generate Wave Input** controls apply to Dance Diffusion.
 
 ## Make a variation of your own sample
@@ -73,6 +75,7 @@ To blend two compatible Dance Diffusion checkpoints, choose a **Secondary Model*
 ## Save and reuse a take
 
 - **Preview** lists each WAV as it finishes. **Stop** ends the current job and keeps completed files.
+- Closing the desktop window during a render stops the job, keeps completed WAVs, and exits when cleanup finishes. If Vextra crashes, its Stable Audio worker shuts down when it loses the connection to the app. Completed WAVs remain in **Output Path**.
 - Switch **Latest Batch** to **History** in Preview to reopen completed takes after restarting. Select a take to see its model, seed, and prompt when available.
 - Click **Keep Take** and give the selected take a name. Vextra saves a copy of its WAV alongside the render settings under the checkout’s `takes/` directory. Switch the Preview view to **Keepers** to browse just the named takes. These copies remain playable if you move or delete the original render.
 - Click **Use Settings** to bring the selected take’s model, seed, and other render settings back into the controls. Click **Save WAV** to export a named keeper to your sample library.
