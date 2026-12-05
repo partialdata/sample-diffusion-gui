@@ -15,7 +15,21 @@ Use `scripts/uv-local.sh` for this project's uv commands so Python, its packages
 
 Local setup data lives in `.venv/`, `.uv-python/`, `.uv-cache/`, and `tmp/`. These are disposable and can be removed when retiring the checkout. Keep personal checkpoints in `models/`, data in `datasets/`, and generated audio in `output/`. Back those up separately if needed.
 
-The legacy launcher directs macOS users to this setup. GUI startup and model inference still require the compatibility work described in [Compatibility](docs/COMPATIBILITY.md) and [Upstream source](docs/UPSTREAM.md).
+The legacy launcher directs macOS users to this setup. GUI startup and inference with trained checkpoints are pending validation. See [Compatibility](docs/COMPATIBILITY.md) and [Upstream source](docs/UPSTREAM.md).
+
+### Headless generation preview
+
+The headless command supports deterministic DDIM generation with the original stereo Dance Diffusion U-Net. Supply a local checkpoint with compatible EMA weights, and set the frame count and sample rate to that model's native values. For example, with a 65,536-frame, 48 kHz checkpoint:
+
+```sh
+bash scripts/uv-local.sh run --offline --no-sync python -m scripts.generate_sample \
+  models/your-model.ckpt output/sample.wav --device mps \
+  --frames 65536 --sample-rate 48000 --steps 20 --seed 42
+```
+
+`--device auto` selects the available GPU backend or logs its move to CPU. An explicit GPU selection fails if unavailable. MPS uses float32 with generic CPU fallback disabled. Some legacy checkpoints contain serialized objects that restricted loading rejects. Use weights with a supported tensor-only state dictionary and plain metadata.
+
+Run the synthetic CPU tests with `bash scripts/uv-local.sh run --offline --no-sync python -m unittest discover -s tests -v`. Set `TEST_MPS=1` for the same suite in a shell with Metal access.
 
 ### Original toolkit features
 

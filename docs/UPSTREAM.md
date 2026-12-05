@@ -2,7 +2,7 @@
 
 This project is a fork of [Dion Timmer's Vextra Diffusion Toolkit](https://github.com/diontimmer/sample-diffusion-gui). The fork baseline is `b2ecd9854390ea7f3b004c585c7abe82a94900ec`. The local training code credits [Harmonai's sample-generator](https://github.com/Harmonai-org/sample-generator) and the trimming code credits Twobob.
 
-Use these exact reviewed source baselines when restoring the inference integration. The Phase 2 environment installs PyPI wheels from the lockfile and does not load any of these source trees.
+Use these exact source baselines when restoring the inference integration. The headless preview reuses the repository's training U-Net and implements the deterministic DDIM and V_CRASH equations from the original inference path. Its runtime dependencies are supplied by the macOS lockfile.
 
 | Component | Source baseline |
 | --- | --- |
