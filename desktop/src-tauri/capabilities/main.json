@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "Subscribe to rendering events in the local Vextra window.",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

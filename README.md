@@ -25,6 +25,19 @@ Drop a file onto **Input Audio Path** or **Interpolation Target**, or drop a fol
 
 Dance Diffusion defaults to deterministic DDIM with the V_CRASH schedule. Select **V_IPLMS** in **Sampler Settings** to try the original Vextra sampler for Generation, Variation, or Interpolation. A saved render preset includes this choice. The desktop also lists the four Tiny Audio Diffusion drum models for Generation. Select a Tiny model to use its native 44.1 kHz, 32,768-frame format and linear sampling schedule. Keep each Tiny checkpoint paired with its original `config.yaml` under `models/tiny-audio-diffusion/`. See [Compatibility](docs/COMPATIBILITY.md) and [Upstream source](docs/UPSTREAM.md).
 
+### Vextra Studio development
+
+Vextra Studio is the Tauri, Svelte, and TypeScript desktop interface for Vextra’s Stable Audio, Dance Diffusion, and Tiny Audio Diffusion workflows. Run it from the checkout with an existing Node.js 22.12+ (or supported newer LTS), Rust/Cargo, and Xcode command-line tools. Complete the Apple Silicon setup above and install the local model files you want to use.
+
+```sh
+bash scripts/desktop-dev.sh setup
+bash scripts/desktop-dev.sh dev
+```
+
+Use `bash scripts/desktop-dev.sh check` for the Svelte type check, frontend build, and locked Rust check. npm and Cargo dependencies and build files stay in `.npm-cache/`, `.cargo-cache/`, `desktop/node_modules/`, `desktop/dist/`, and `desktop/src-tauri/target/`. Python continues to use the repository's uv environments. See the [Studio workflow](docs/USER_GUIDE.md#open-vextra-studio) for the controls.
+
+Verified on Apple Silicon with Stable Audio 3 Small SFX, GWF WAV variation and interpolation, and Tiny Audio Diffusion drums. Studio’s render bridge also passed source audition, preset round-trip, WAV export, and local checkpoint import checks. Windows and CUDA validation are pending.
+
 ### Generate sound effects from a text prompt
 
 Set up the optional runtime once with `bash scripts/uv-local.sh --stable-audio sync --locked`. Its separate `runtimes/stable-audio/.venv/` uses the upstream PyTorch version and shares the repository's uv cache and managed Python. Generation runs offline with each checkpoint, config, and T5Gemma text encoder in its model directory under `models/`. Use `stable-audio-3-small-sfx/` for the post-trained checkpoint and `stable-audio-3-small-sfx-base/` for Base.

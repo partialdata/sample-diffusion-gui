@@ -85,3 +85,10 @@ log.txt
 /config/local-settings.json
 /config/local-settings.tmp
 /config/local-pysimplegui.json
+/config/local-studio-settings.json
+
+# Local desktop development toolchains and build output
+/.npm-cache/
+/.cargo-cache/
+/desktop/src-tauri/target/
+/desktop/src-tauri/gen/

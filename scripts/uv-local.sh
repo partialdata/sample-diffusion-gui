@@ -26,4 +26,8 @@ mkdir -p "$TMPDIR"
 
 # Use the repository paths above even when another environment is active.
 unset VIRTUAL_ENV CONDA_PREFIX UV_CONFIG_FILE UV_NO_CONFIG UV_PYTHON
+if [[ "${1-}" == "--exec-python" ]]; then
+    shift
+    exec "$UV_PROJECT_ENVIRONMENT/bin/python" "$@"
+fi
 exec uv --project "$project" "$@"

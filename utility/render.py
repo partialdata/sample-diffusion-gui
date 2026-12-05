@@ -240,12 +240,14 @@ class RenderResult:
     cancelled: bool
 
 
-def render(job, progress, *, cancel=None, file_ready=None, cache=None):
+def render(job, progress, *, cancel=None, file_ready=None, cache=None, backend_ready=None):
     def check_cancel():
         if cancel is not None and cancel.is_set():
             raise RenderCancelled
 
     backend = select_device(job.device)
+    if backend_ready is not None:
+        backend_ready(str(backend.device))
     count = 0
     output = None
     try:
