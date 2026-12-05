@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import tempfile
 from threading import Event
 import unittest
@@ -6,8 +7,8 @@ from unittest.mock import patch
 
 import torch
 
-from main_gui import DEFAULTS
-from utility.inference import read_ema_weights
+from main_gui import DEFAULTS, GROWL, load_preset, source_slice, take_preset
+from utility.inference import read_audio, read_ema_weights, write_wav
 from utility.render import RenderModelCache, create_job, import_checkpoint, render, set_export_level
 
 
@@ -110,3 +111,38 @@ class BatchRenderTests(unittest.TestCase):
             self.assertTrue(result.cancelled)
             self.assertEqual(result.count, 0)
             self.assertEqual(list(job.output.iterdir()), [])
+
+
+class DesktopWorkflowTests(unittest.TestCase):
+    def test_preset_uses_render_seed_and_current_output_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / "stable-audio-3-small-sfx-base"
+            encoder = model / "t5gemma-b-b-ul2"
+            encoder.mkdir(parents=True)
+            for path in (model / "model.safetensors", model / "model_config.json", encoder / "config.json",
+                         encoder / "model.safetensors", encoder / "tokenizer.json"):
+                path.touch()
+            controls = DEFAULTS | GROWL
+            preset = take_preset(Path("02_01_03_123.wav"), controls)
+            controls["text_prompt"] = "Changed after rendering"
+            path = root / "growl.json"
+            path.write_text(json.dumps(preset), encoding="utf-8")
+            restored = load_preset(path, "current/output", root)
+            self.assertEqual(restored["seed"], "123")
+            self.assertEqual(restored["text_prompt"], GROWL["text_prompt"])
+            self.assertEqual(restored["output_path"], "current/output")
+            self.assertEqual(preset["sample"], 3)
+
+    def test_source_audition_uses_render_crop_after_resampling(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "source with spaces.wav"
+            audio = torch.linspace(-0.5, 0.5, 16000).repeat(2, 1)
+            write_wav(path, audio, 16000)
+            values = dict(DEFAULTS, audio_source=str(path), sample_rate="48000", chunk_size="24576",
+                          crop_offset="12000")
+            preview, rate, label = source_slice(values)
+            self.assertEqual(rate, 48000)
+            self.assertEqual(label, "source with spaces.wav at 0.25 s")
+            expected = read_audio(path, frames=24576, sample_rate=48000, crop_offset=12000)
+            torch.testing.assert_close(preview, expected, rtol=0, atol=0)

@@ -16,7 +16,7 @@ Verified December 4, 2026 on an M4 Max with macOS 27.2.1. The locked setup succe
 
 TorchAudio 2.11.1 supports Torch 2.11 and later. Its file I/O uses TorchCodec. The Phase 2 WAV check uses SoundFile and validates TorchAudio resampling independently.
 
-The in-memory PCM16 stereo WAV round trip, TorchAudio resampling, FFmpeg 9.0.1 decoding, and SDL dummy mixer checks passed. GUI playback also used the dummy mixer. Physical audio playback still needs a manual check. The desktop path currently uses native file pickers and the DDIM / V_CRASH sampler pair. The other original sampler choices, drag-and-drop popup, and training workflow await restoration or validation.
+The in-memory PCM16 stereo WAV round trip, TorchAudio resampling, FFmpeg 9.0.1 decoding, and SDL dummy mixer checks passed. A later desktop test used CoreAudio and confirmed the playback channel was active while auditioning a cropped input. The desktop uses native file pickers, audio drop targets, and the DDIM / V_CRASH sampler pair. The other original sampler choices and training workflow await restoration or validation.
 
 Headless variation and interpolation passed the synthetic CPU and MPS tests. Both CLI modes also ran on MPS with the original U-Net and synthetic weights, producing 32,768-frame stereo PCM16 WAVs at 48 kHz from 24 kHz inputs. Audio decoding and resampling run on CPU before the model runs on the selected device.
 
@@ -25,3 +25,5 @@ The trained checkpoint passed restricted CPU deserialization and exact model key
 On December 5, 2026, the desktop showed the first Tiny Audio WAV during a ten-render MPS batch. Stop cancelled the rest and kept the completed clip. The CPU and MPS regression suite passed 11 tests, including checks for cancellation during a denoising loop and cache invalidation when a checkpoint changes.
 
 On the same M4 Max, `scripts.benchmark_render` timed the GWF checkpoint with 65,536 frames, 32 DDIM steps, and seed 42. With GPU synchronization at each timing boundary, the cold load took 0.962 s and both cached lookups took about 0.1 ms. Denoising took 6.76–6.90 s and WAV export took 4.1–5.3 ms across the three runs.
+
+The Growl preset workflow was exercised through the desktop on MPS. The saved preset contained the original prompt and the actual seed for a random take, and loading it restored both with the current output folder. TkDND loaded on native macOS, and simulated drop callbacks accepted source, target, and folder paths containing spaces.

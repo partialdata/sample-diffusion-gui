@@ -19,13 +19,17 @@ After setup, open the desktop app with `bash start_unix.sh`. Select a checkpoint
 
 During a batch, the status line shows how many WAVs have been saved and Preview lists each file as it finishes. Click **Stop** to end the current job and keep the completed WAVs. Dance Diffusion and Tiny Audio Diffusion reuse the last loaded checkpoint between renders on the same backend.
 
+Drop a file onto **Input Audio Path** or **Interpolation Target**, or drop a folder onto **Input Folder for Variation**. Use **Play Source Slice** and **Play Target Slice** to hear the audio that goes into inference at the current crop offset and chunk size. The offset is measured in frames after resampling to the model sample rate. For a variation folder, the preview plays the first eligible file in filename order.
+
 The desktop and headless Dance Diffusion modes use deterministic DDIM with the V_CRASH schedule. The desktop also lists the four downloaded Tiny Audio Diffusion drum models for Generation. Select a Tiny model to use its native 44.1 kHz, 32,768-frame format and linear sampling schedule. Keep each Tiny checkpoint paired with its original `config.yaml` under `models/tiny-audio-diffusion/`. See [Compatibility](docs/COMPATIBILITY.md) and [Upstream source](docs/UPSTREAM.md).
 
 ### Generate sound effects from a text prompt
 
 With the Small SFX Base checkpoint, config, and T5Gemma text encoder already in `models/stable-audio-3-small-sfx-base/`, set up the optional runtime once with `bash scripts/uv-local.sh --stable-audio sync --locked`. Its separate `runtimes/stable-audio/.venv/` uses the upstream PyTorch version and shares the repository's uv cache and managed Python. Generation uses local model files in offline mode.
 
-Restart Vextra and select **Stable Audio 3 — Small SFX (Base)**, **mps**, and **Generate** after entering a prompt in Main Settings. Start with **2 seconds**, **50 Stable Audio Steps**, and both batch counts set to **1**. Try “Single distorted neuro dubstep bass growl, guttural talking formant movement and a short heavy sub tail. Isolated synthesizer sound effect.” Use seed **−1** to try different results. Stability AI describes the Base weights as intended for fine-tuning and recommends its post-trained checkpoint for direct generation. This integration uses the already-downloaded Base weights. [Stable Audio 3 Small SFX Base model card](https://huggingface.co/stabilityai/stable-audio-3-small-sfx-base)
+Restart Vextra and click **Growl Preset** in Main Settings to select **Stable Audio 3 — Small SFX (Base)** and set up a single two-second render at 50 steps. Choose **mps** for Metal, edit the text prompt to shape the sound, then click **Generate**. Use seed **−1** to try different takes. Stability AI describes the Base weights as intended for fine-tuning and recommends its post-trained checkpoint for direct generation. This integration uses the already-downloaded Base weights. [Stable Audio 3 Small SFX Base model card](https://huggingface.co/stabilityai/stable-audio-3-small-sfx-base)
+
+When you find a keeper, select it in Preview and click **Save Preset**. This saves the settings used for that render, including the actual seed even if you started with seed **−1**. Presets default to the project-local `presets/` folder. **Load Preset** restores the render controls with your current output folder. For a batch, the JSON also records the take's position in the batch.
 
 ### Headless generation preview
 

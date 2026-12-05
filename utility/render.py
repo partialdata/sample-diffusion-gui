@@ -283,13 +283,18 @@ def _load_audio(job, path):
     return read_audio(ROOT / path, frames=job.frames, sample_rate=job.sample_rate, crop_offset=job.crop_offset)
 
 
+def variation_files(folder):
+    sources = sorted(path for path in (ROOT / folder).iterdir()
+                     if path.is_file() and path.suffix.lower() in AUDIO_SUFFIXES)
+    if not sources:
+        raise ValueError("The input folder contains no supported audio files.")
+    return sources
+
+
 def _render_inputs(job):
     sources = [job.source]
     if job.mode == "Variation" and job.wave_shape == "None" and job.source_folder and not job.source:
-        sources = sorted(path for path in (ROOT / job.source_folder).iterdir()
-                         if path.is_file() and path.suffix.lower() in AUDIO_SUFFIXES)
-        if not sources:
-            raise ValueError("The input folder contains no supported audio files.")
+        sources = variation_files(job.source_folder)
     if job.mode != "Generation" and job.wave_shape != "None":
         sources = [waveform(job.wave_keys, job.wave_shape, job.frames, job.sample_rate, job.wave_amplitude)]
     target = _load_audio(job, job.target) if job.mode == "Interpolation" else None

@@ -6,18 +6,31 @@ from pathlib import Path
 import shutil
 import tempfile
 from threading import Event, Thread
-from tkinter import filedialog
+from tkinter import TclError, filedialog
 
 import PySimpleGUI as sg
 import yaml
 
 from utility.device import BACKENDS
-from utility.inference import native_frames, write_wav
-from utility.render import MODES, ROOT, RenderModelCache, create_job, filename_part, import_checkpoint, render, waveform
+from utility.inference import native_frames, read_audio, write_wav
+from utility.render import (
+    AUDIO_SUFFIXES, MODES, ROOT, RenderModelCache, create_job, filename_part, import_checkpoint,
+    render, variation_files, waveform,
+)
 from utility.stable_audio import LABEL as STABLE_LABEL, SAMPLE_RATE as STABLE_RATE, installed_stable_model
 from utility.tiny_audio import installed_tiny_models
 
 SETTINGS = ROOT / "config" / "local-settings.json"
+PRESETS = ROOT / "presets"
+WAVE_SHAPES = ("None", "Sine", "Square", "Saw")
+GROWL = {
+    "model": STABLE_LABEL, "mode": "Generation", "batch_loop": "1", "batch_size": "1",
+    "seed": "-1", "duration": "2", "stable_steps": "50", "normalize": True, "tame": True,
+    "text_prompt": (
+        "Single distorted neuro dubstep bass growl, guttural talking formant sweep and a short heavy sub tail. "
+        "Isolated synthesizer sound effect, dry and centered."
+    ),
+}
 DEFAULTS = {
     "model": "", "device": "auto", "mode": "Generation",
     "output_path": "output", "batch_loop": "1", "batch_size": "1", "custom_batch_name": "",
@@ -60,13 +73,75 @@ def all_model_choices(folder):
     return choices
 
 
+def take_preset(path, values):
+    # Both renderers include the actual seed and take coordinates in the WAV name.
+    batch, source, sample, seed = map(int, path.stem.split("_"))
+    controls = {key: values[key] for key in DEFAULTS if key != "output_path"}
+    controls["seed"] = str(seed)
+    return {
+        "version": 1, "settings": controls, "wav": path.name,
+        "batch": batch, "source": source, "sample": sample,
+    }
+
+
+def load_preset(path, output, model_folder):
+    preset = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(preset, dict) or preset.get("version") != 1 or not isinstance(preset.get("settings"), dict):
+        raise ValueError("Choose a Vextra render preset.")
+    settings = preset["settings"]
+    controls = {key: settings.get(key, default) for key, default in DEFAULTS.items()}
+    controls["output_path"] = output
+    if any(type(controls[key]) is not type(default) for key, default in DEFAULTS.items()):
+        raise ValueError("The preset contains invalid settings.")
+    if controls["device"] not in BACKENDS or controls["gen_wave"] not in WAVE_SHAPES:
+        raise ValueError("The preset uses an unsupported backend or waveform.")
+    create_job(controls, model_folder)
+    return controls
+
+
+def apply_controls(window, controls, model_folder):
+    if "model" in controls:
+        set_model_fields(window, controls["model"], model_folder)
+    for key, value in controls.items():
+        window[key].update(value)
+
+
+def enable_audio_drop(window):
+    try:
+        from tkinterdnd2 import COPY, DND_FILES, REFUSE_DROP, TkinterDnD
+
+        TkinterDnD.require(window.TKroot)
+    except (ImportError, RuntimeError, TclError):
+        logging.warning("Native drag and drop is unavailable. Use the audio file picker.")
+        return
+
+    def drop(event, key):
+        files = window.TKroot.tk.splitlist(event.data)
+        path = Path(files[0]) if len(files) == 1 else None
+        if key == "audio_source_folder":
+            valid = path is not None and path.is_dir()
+        else:
+            valid = path is not None and path.is_file() and path.suffix.lower() in AUDIO_SUFFIXES
+        if not valid:
+            window["status"].update("Drop one audio folder here." if key == "audio_source_folder"
+                                    else "Drop one supported audio file here.")
+            return REFUSE_DROP
+        window[key].update(str(path))
+        return COPY
+
+    for key in ("audio_source", "audio_source_folder", "audio_target"):
+        widget = window[key].Widget
+        widget.drop_target_register(DND_FILES)
+        widget.dnd_bind("<<Drop>>", lambda event, target=key: drop(event, target))
+
+
 def build_window(model_folder, *, visible=True):
     config = yaml.safe_load((ROOT / "config" / "guiconfig.yaml").read_text(encoding="utf-8"))
     settings = load_settings()
     dance_models = model_choices(model_folder)
     models = all_model_choices(model_folder)
     for key, choices in (("model", ["", *models]), ("secondary_model", ["", *dance_models]),
-                         ("device", BACKENDS), ("mode", MODES), ("gen_wave", ("None", "Sine", "Square", "Saw"))):
+                         ("device", BACKENDS), ("mode", MODES), ("gen_wave", WAVE_SHAPES)):
         if settings[key] not in choices:
             settings[key] = DEFAULTS[key]
     sg.set_options(
@@ -83,21 +158,27 @@ def build_window(model_folder, *, visible=True):
         )})
     sg.theme(theme)
 
-    def field(label, key, width=12):
-        return [sg.Text(label), sg.Input(settings[key], key=key, size=(width, 1))]
+    def field(label, key, width=12, tooltip=None):
+        return [sg.Text(label), sg.Input(settings[key], key=key, size=(width, 1), tooltip=tooltip)]
 
     def path_field(label, key, folder=False):
         if folder:
             picker = sg.FolderBrowse("Choose Folder…", target=key)
         else:
             picker = sg.FileBrowse("Choose Audio File…", target=key)
-        return [*field(label, key, 36), picker]
+        drop_hint = {
+            "audio_source": "Drop an audio file here.",
+            "audio_source_folder": "Drop a folder of audio files here.",
+            "audio_target": "Drop the second audio file here.",
+        }.get(key)
+        return [*field(label, key, 36, tooltip=drop_hint), picker]
 
     def choice(label, key, choices):
         return [sg.Text(label), sg.Combo(choices, default_value=settings[key], key=key,
                                        readonly=True, enable_events=True, size=(28, 1))]
 
     main = [
+        [sg.Button("Growl Preset", disabled=STABLE_LABEL not in models), sg.Button("Load Preset")],
         choice("Model File", "model", ["", *models]),
         choice("Mode", "mode", MODES),
         choice("Compute Backend", "device", BACKENDS),
@@ -116,11 +197,13 @@ def build_window(model_folder, *, visible=True):
     audio = [
         path_field("Input Audio Path", "audio_source"),
         path_field("Input Folder for Variation (if no file)", "audio_source_folder", folder=True),
-        choice("Generate Wave Input", "gen_wave", ("None", "Sine", "Square", "Saw")),
+        choice("Generate Wave Input", "gen_wave", WAVE_SHAPES),
         [*field("Wave Notes", "gen_keys", 23), sg.Button("Preview Keys")],
         field("Wave Amplitude (%)", "gen_amp"),
         path_field("Interpolation Target", "audio_target"),
-        [*field("Interpolation Count", "interpolations_linear"), *field("Crop Offset", "crop_offset")],
+        [*field("Interpolation Count", "interpolations_linear"),
+         *field("Crop Offset (frames)", "crop_offset", tooltip="Offset after resampling to the model sample rate.")],
+        [sg.Button("Play Source Slice"), sg.Button("Play Target Slice")],
         [*field("Noise Level", "noise_level"),
          sg.Checkbox("Normalize WAV", default=settings["normalize"], key="normalize",
                      tooltip="Adjust peak level for easier auditioning while preserving stereo balance."),
@@ -137,7 +220,8 @@ def build_window(model_folder, *, visible=True):
         [sg.Checkbox("Trim training state", default=True, key="import_trim"), sg.Button("Import")],
     ]
     preview = [
-        [sg.Button("Play"), sg.Button("Save"), sg.Button("Locate"), sg.Button("Load As Input"),
+        [sg.Button("Play"), sg.Button("Save WAV", key="Save"), sg.Button("Save Preset"),
+         sg.Button("Locate"), sg.Button("Load As Input"),
          sg.Text("Volume"), sg.Slider((0, 100), default_value=100, orientation="h", key="volume", enable_events=True)],
         [sg.Tree(sg.TreeData(), headings=[], key="file_tree", show_expanded=True, num_rows=5,
                  expand_x=True, expand_y=True, enable_events=True)],
@@ -153,6 +237,7 @@ def build_window(model_folder, *, visible=True):
                        alpha_channel=1 if visible else 0)
     window["file_tree"].bind("<Double-Button-1>", "_play")
     set_model_fields(window, settings["model"], model_folder)
+    enable_audio_drop(window)
     return window
 
 
@@ -166,6 +251,8 @@ def set_model_fields(window, model, model_folder):
     window["sample_rate"].update(disabled=generation_only)
     window["steps"].update(disabled=stable)
     window["Preview Keys"].update(disabled=stable)
+    window["Play Source Slice"].update(disabled=generation_only)
+    window["Play Target Slice"].update(disabled=generation_only)
     window["stable_controls"].update(visible=stable)
     if generation_only:
         window["mode"].update("Generation")
@@ -236,6 +323,36 @@ class AudioPreview:
         if self.channel is not None:
             self.channel.set_volume(volume)
 
+    def play_audio(self, audio, rate):
+        scratch = ROOT / "tmp"
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as directory:
+            path = Path(directory) / "preview.wav"
+            write_wav(path, audio, rate)
+            self.play(path)
+
+
+def source_slice(values, *, target=False):
+    rate = int(values["sample_rate"])
+    frames = native_frames(values["chunk_size"])
+    if rate <= 0:
+        raise ValueError("Sample rate must be positive.")
+    if not target and values["gen_wave"] != "None":
+        audio = waveform(values["gen_keys"], values["gen_wave"], frames, rate, float(values["gen_amp"]))
+        return audio, rate, "Generated waveform"
+
+    name = values["audio_target" if target else "audio_source"].strip()
+    folder = values["audio_source_folder"].strip()
+    if not target and not name and folder and values["mode"] == "Variation":
+        path = variation_files(folder)[0]
+    elif name:
+        path = ROOT / name
+    else:
+        raise ValueError("Choose an interpolation target." if target else "Choose a source file or variation folder.")
+    offset = int(values["crop_offset"])
+    audio = read_audio(path, frames=frames, sample_rate=rate, crop_offset=offset)
+    return audio, rate, f"{path.name} at {offset / rate:.2f} s"
+
 
 def run_gui():
     model_folder = ROOT / yaml.safe_load((ROOT / "config" / "guiconfig.yaml").read_text(encoding="utf-8"))["model_folder"]
@@ -245,6 +362,8 @@ def run_gui():
     cancel = None
     completed = 0
     busy = False
+    takes = {}
+    render_controls = None
     try:
         while True:
             event, values = window.read()
@@ -270,8 +389,11 @@ def run_gui():
             if event == "job_file":
                 if completed == 0:
                     window["file_tree"].update(values=sg.TreeData())
+                    takes.clear()
                 completed += 1
-                add_result(window, values[event])
+                path = values[event]
+                takes[str(path)] = take_preset(path, render_controls)
+                add_result(window, path)
                 continue
             if event == "job_result":
                 busy = False
@@ -298,6 +420,7 @@ def run_gui():
             try:
                 if event == "Generate" and not busy:
                     job = create_job(values, model_folder)
+                    render_controls = {key: values[key] for key in DEFAULTS}
                     cancel = Event()
                     completed = 0
                     window["Stop"].update(disabled=False)
@@ -321,6 +444,20 @@ def run_gui():
                     busy = True
                 elif event == "model":
                     set_model_fields(window, values["model"], model_folder)
+                elif event == "Growl Preset":
+                    apply_controls(window, GROWL, model_folder)
+                    if not busy:
+                        window["status"].update("Growl preset loaded")
+                elif event == "Load Preset":
+                    PRESETS.mkdir(exist_ok=True)
+                    source = filedialog.askopenfilename(
+                        parent=window.TKroot, initialdir=PRESETS, filetypes=[("Vextra preset", "*.json")],
+                    )
+                    if source:
+                        controls = load_preset(Path(source), values["output_path"], model_folder)
+                        apply_controls(window, controls, model_folder)
+                        if not busy:
+                            window["status"].update(f"Loaded {Path(source).stem}")
                 elif event == "volume":
                     preview.set_volume(values["volume"] / 100)
                 elif event == "Preview Keys" and values["gen_wave"] != "None":
@@ -328,10 +465,26 @@ def run_gui():
                     if rate <= 0:
                         raise ValueError("Sample rate must be positive.")
                     audio = waveform(values["gen_keys"], values["gen_wave"], frames, rate, float(values["gen_amp"]))
-                    with tempfile.TemporaryDirectory(dir=ROOT / "tmp") as directory:
-                        path = Path(directory) / "preview.wav"
-                        write_wav(path, audio, rate)
-                        preview.play(path)
+                    preview.play_audio(audio, rate)
+                elif event in ("Play Source Slice", "Play Target Slice"):
+                    audio, rate, label = source_slice(values, target=event == "Play Target Slice")
+                    preview.play_audio(audio, rate)
+                    if not busy:
+                        window["status"].update(f"Playing {label}")
+                elif event == "Save Preset":
+                    if not selected:
+                        window["status"].update("Select a WAV in Preview first.")
+                        continue
+                    preset = takes[selected[0]]
+                    PRESETS.mkdir(exist_ok=True)
+                    destination = filedialog.asksaveasfilename(
+                        parent=window.TKroot, initialdir=PRESETS, initialfile=Path(selected[0]).stem + ".json",
+                        defaultextension=".json", filetypes=[("Vextra preset", "*.json")],
+                    )
+                    if destination:
+                        Path(destination).write_text(json.dumps(preset, indent=2) + "\n", encoding="utf-8")
+                        if not busy:
+                            window["status"].update(f"Saved preset {Path(destination).stem}")
                 elif selected:
                     path = Path(selected[0])
                     if event in ("Play", "file_tree_play"):

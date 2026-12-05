@@ -16,6 +16,7 @@ dependencies = [
     "tqdm>=4.67,<5",
     "audio-diffusion-pytorch==0.1.3",
     "a-unet==0.0.16",
+    "tkinterdnd2==0.7.0",
 ]
 
 [tool.uv]
