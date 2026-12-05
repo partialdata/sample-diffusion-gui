@@ -40,6 +40,8 @@ Use `bash scripts/desktop-dev.sh check` for the Svelte type check, frontend buil
 
 Verified on Apple Silicon with Stable Audio 3 Small SFX, GWF WAV variation and interpolation, and Tiny Audio Diffusion drums. Studio’s render bridge also passed source audition, preset round-trip, WAV export, and local checkpoint import checks. The local Mac launcher was verified with external WAV import, Metal variation and blending, cancellation, and reopening an imported keeper after restart. Windows and CUDA validation are pending.
 
+See the [Windows handoff](docs/WINDOWS_HANDOFF.md) when moving development to the RTX 5090 laptop.
+
 ### Generate sound effects from a text prompt
 
 Set up the optional runtime once with `bash scripts/uv-local.sh --stable-audio sync --locked`. Its separate `runtimes/stable-audio/.venv/` uses the upstream PyTorch version and shares the repository's uv cache and managed Python. Generation runs offline with each checkpoint, config, and T5Gemma text encoder in its model directory under `models/`. Use `stable-audio-3-small-sfx/` for the post-trained checkpoint and `stable-audio-3-small-sfx-base/` for Base.
