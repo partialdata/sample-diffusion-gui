@@ -68,3 +68,15 @@ wandb
 training_demos
 sample_diffusion
 log.txt
+
+# Project-local Python and generated files
+/.venv/
+/.uv-cache/
+/.uv-python/
+/.uv-bin/
+/training_checkpoints/
+/datasets/
+*.ckpt
+*.pt
+*.pth
+*.safetensors

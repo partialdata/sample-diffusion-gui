@@ -1,18 +1,23 @@
 # sample-diffusion-gui/Vextra Diffusion Toolkit
 
-GUI toolkit for various audio diffusion operations. Run/Install using start_windows.bat or start_unix.sh.<br>
-This will create a venv and install the requirements.<br>
-This is mainly tested on Windows. OSX, Linux and WSL SHOULD work but there could be uncaught errors.<br>
-WSL/Linux users might need to ```sudo apt install nvidia-cudnn```
+GUI toolkit for Dance Diffusion audio generation, variations, interpolation, and model utilities.
 
-### GIT & FFMPEG is required. <br>
-Linux users can install ffmpeg by updating packages and running ```sudo apt install ffmpeg```<br>
-OSX users can install by using homebrew: ```brew install ffmpeg```<br>
+### Apple Silicon development setup
 
-for windows: start_windows.bat will automatically check for ffmpeg and download icedterminals MSI package. <br>
-https://github.com/icedterminal/ffmpeg-installer.
+Open a native ARM64 shell with `uv` (0.12.5 was used to create this environment) and an existing `ffmpeg` on PATH. The setup uses uv's managed Python and prebuilt wheels. Run from the repository root:
 
-Requires Python 3.10
+```sh
+bash scripts/setup-macos.sh
+bash scripts/uv-local.sh run --no-sync python scripts/check_environment.py
+```
+
+Use `scripts/uv-local.sh` for this project's uv commands so Python, its packages, caches, and temporary files stay in the checkout. The setup reads `.python-version` and installs from `uv.lock`. The smoke check uses synthetic data. The lock currently covers ARM64 macOS.
+
+Local setup data lives in `.venv/`, `.uv-python/`, `.uv-cache/`, and `tmp/`. These are disposable and can be removed when retiring the checkout. Keep personal checkpoints in `models/`, data in `datasets/`, and generated audio in `output/`. Back those up separately if needed.
+
+The legacy launcher directs macOS users to this setup. GUI startup and model inference still require the compatibility work described in [Compatibility](docs/COMPATIBILITY.md) and [Upstream source](docs/UPSTREAM.md).
+
+### Original toolkit features
 
 Includes additional features such as:<br>
 - Model merging

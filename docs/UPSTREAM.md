@@ -1,0 +1,13 @@
+# Upstream source
+
+This project is a fork of [Dion Timmer's Vextra Diffusion Toolkit](https://github.com/diontimmer/sample-diffusion-gui). The fork baseline is `b2ecd9854390ea7f3b004c585c7abe82a94900ec`. The local training code credits [Harmonai's sample-generator](https://github.com/Harmonai-org/sample-generator) and the trimming code credits Twobob.
+
+Use these exact reviewed source baselines when restoring the inference integration. The Phase 2 environment installs PyPI wheels from the lockfile and does not load any of these source trees.
+
+| Component | Source baseline |
+| --- | --- |
+| Sample Diffusion request engine | [0729aaa3e1f77401008bcb89713beaeacde76781](https://github.com/sudosilico/sample-diffusion/tree/0729aaa3e1f77401008bcb89713beaeacde76781) |
+| v-diffusion samplers | [439ed4caf765ec6f8fccb52213a859cac9e76d3b](https://github.com/crowsonkb/v-diffusion-pytorch/tree/439ed4caf765ec6f8fccb52213a859cac9e76d3b) |
+| k-diffusion samplers | [0c6cc822e050e59d3e59128c57d350074969b267](https://github.com/crowsonkb/k-diffusion/tree/0c6cc822e050e59d3e59128c57d350074969b267) |
+
+Preserve license notices when incorporating code. The Vextra baseline has README credits but no checked-in license text. Confirm the authoritative notice before redistribution. Code and checkpoint licenses are separate.

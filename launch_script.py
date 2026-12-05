@@ -137,6 +137,12 @@ aliases = {
 prGreen("Starting launch script...")
 
 if __name__ == "__main__":
+    if platform == "darwin":
+        sys.exit(
+            "For the Apple Silicon environment, run bash scripts/setup-macos.sh "
+            "from the repository root. See README.md for current GUI status."
+        )
+
     # INSTALL
 
     if not SKIP_INSTALL:
@@ -182,12 +188,6 @@ if __name__ == "__main__":
             elif platform == "linux":
                 prRed(
                     'No FFMPEG detected! Please update pkgs and run "sudo apt install ffmpeg" to install before using the GUI!'
-                )
-                exit()
-
-            elif platform == "darwin":
-                prRed(
-                    'No FFMPEG detected! Please use homebrew "brew install ffmpeg" to install before using the GUI!'
                 )
                 exit()
 

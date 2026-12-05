@@ -4,12 +4,11 @@
 # change the variables in webui-user.sh instead #
 #################################################
 
-# If run from macOS, load defaults from webui-macos-env.sh
-if [[ "$OSTYPE" == "darwin"* ]]; then
-    if [[ -f macos-env.sh ]]
-        then
-        source macos-env.sh
-    fi
+# Keep macOS development on the project-local, locked setup path.
+if [[ "$(uname -s)" == Darwin ]]; then
+    echo "For the Apple Silicon environment, run bash scripts/setup-macos.sh from the repository root." >&2
+    echo "See README.md for the environment check and current GUI status." >&2
+    exit 1
 fi
 
 # Set defaults
@@ -90,5 +89,3 @@ else
     exit 1
 fi
 exec "${python_cmd}" "${LAUNCH_SCRIPT}" "$@"
-
-fi
