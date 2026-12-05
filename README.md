@@ -15,17 +15,19 @@ Use `scripts/uv-local.sh` for this project's uv commands so Python, its packages
 
 Local setup data lives in `.venv/`, `.uv-python/`, `.uv-cache/`, and `tmp/`. These are disposable and can be removed when retiring the checkout. Keep personal checkpoints in `models/`, data in `datasets/`, and generated audio in `output/`. Back those up separately if needed.
 
-The legacy launcher directs macOS users to this setup. GUI startup and inference with trained checkpoints are pending validation. See [Compatibility](docs/COMPATIBILITY.md) and [Upstream source](docs/UPSTREAM.md).
+The legacy launcher directs macOS users to this setup. The headless preview has been validated with Harmonai's trained `jmann-small-190k` checkpoint. GUI startup is pending validation. See [Compatibility](docs/COMPATIBILITY.md) and [Upstream source](docs/UPSTREAM.md).
 
 ### Headless generation preview
 
-The headless command supports deterministic DDIM generation with the original stereo Dance Diffusion U-Net. Supply a local checkpoint with compatible EMA weights, and set the frame count and sample rate to that model's native values. For example, with a 65,536-frame, 48 kHz checkpoint:
+The headless command supports deterministic DDIM generation, variation, and interpolation with the original stereo Dance Diffusion U-Net. Supply a local checkpoint with compatible EMA weights, and set the frame count and sample rate to that model's native values. For example, with a 65,536-frame, 48 kHz checkpoint:
 
 ```sh
 bash scripts/uv-local.sh run --offline --no-sync python -m scripts.generate_sample \
   models/your-model.ckpt output/sample.wav --device mps \
   --frames 65536 --sample-rate 48000 --steps 20 --seed 42
 ```
+
+Add `--source inputs/source.wav` for a variation. For interpolation, also add `--target inputs/target.wav --position 0.5`. Use `--noise-level` to control how far the sampler moves from the input audio. Mono is duplicated to stereo, and inputs are resampled and cropped or padded to the model's chunk size.
 
 `--device auto` selects the available GPU backend or logs its move to CPU. An explicit GPU selection fails if unavailable. MPS uses float32 with generic CPU fallback disabled. Some legacy checkpoints contain serialized objects that restricted loading rejects. Use weights with a supported tensor-only state dictionary and plain metadata.
 

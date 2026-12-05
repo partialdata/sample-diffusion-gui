@@ -10,7 +10,7 @@ import torch
 
 from library.audio_diffusion.models import DiffusionAttnUnet1D
 from utility.device import select_device
-from utility.inference import generate_ddim, load_dance_diffusion, write_wav
+from utility.inference import generate_ddim, interpolate_ddim, load_dance_diffusion, read_audio, vary_ddim, write_wav
 
 
 def tiny_dance_diffusion():
@@ -70,6 +70,48 @@ class InferenceTests(unittest.TestCase):
     def test_cpu_generation(self):
         self.check_generation("cpu")
 
+    def check_audio_inputs(self, backend_name):
+        backend = select_device(backend_name)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "mono.wav"
+            time = torch.arange(240, dtype=torch.float32) / 24000
+            sf.write(path, (0.25 * (2 * torch.pi * 440 * time).sin()).numpy(), 24000)
+            source = read_audio(path, frames=512, sample_rate=48000, crop_offset=16)
+            self.assertEqual(source.shape, (2, 512))
+            torch.testing.assert_close(source[0], source[1])
+            self.assertTrue(torch.all(source[:, 464:] == 0))
+            with self.assertRaisesRegex(ValueError, "beyond"):
+                read_audio(path, frames=512, sample_rate=48000, crop_offset=480)
+
+            torch.manual_seed(17)
+            model = tiny_dance_diffusion().eval().to(backend.device)
+            options = dict(steps=6, noise_level=0.7)
+            first = vary_ddim(model, backend, source, seed=41, batch_size=2, **options)
+            second = vary_ddim(model, backend, source, seed=41, batch_size=2, **options)
+            torch.testing.assert_close(first.cpu(), second.cpu())
+            self.assertFalse(torch.allclose(first[0].cpu(), first[1].cpu()))
+            self.assertEqual((first.device.type, first.shape), (backend_name, (2, 2, 512)))
+
+            target = torch.stack((torch.zeros(512), -source[1]))
+            endpoints = [
+                interpolate_ddim(model, backend, source, target, position=pos, **options)
+                for pos in (0, 0.5, 1)
+            ]
+            for audio in endpoints:
+                self.assertEqual((audio.device.type, audio.shape), (backend_name, (1, 2, 512)))
+                self.assertTrue(torch.isfinite(audio.cpu()).all())
+            self.assertFalse(torch.allclose(endpoints[0].cpu(), endpoints[1].cpu()))
+            self.assertFalse(torch.allclose(endpoints[1].cpu(), endpoints[2].cpu()))
+            with self.assertRaisesRegex(ValueError, "Increase steps"):
+                vary_ddim(model, backend, source, steps=2, seed=41, noise_level=0.001)
+
+    def test_cpu_audio_inputs(self):
+        self.check_audio_inputs("cpu")
+
     @unittest.skipUnless(os.environ.get("TEST_MPS") == "1", "Set TEST_MPS=1 on a Metal-enabled host")
     def test_mps_generation(self):
         self.check_generation("mps")
+
+    @unittest.skipUnless(os.environ.get("TEST_MPS") == "1", "Set TEST_MPS=1 on a Metal-enabled host")
+    def test_mps_audio_inputs(self):
+        self.check_audio_inputs("mps")

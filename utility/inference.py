@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import soundfile as sf
 import torch
+from torchaudio.functional import resample
 
 from library.audio_diffusion.models import DiffusionAttnUnet1D
 from utility.device import InferenceDevice
@@ -56,32 +57,116 @@ def load_dance_diffusion(path: Path, backend: InferenceDevice, *, model=None):
     return model.eval().requires_grad_(False).to(device=backend.device, dtype=backend.dtype)
 
 
-@torch.inference_mode()
-def generate_ddim(model, backend: InferenceDevice, *, frames: int, steps: int, seed: int, batch_size: int = 1):
-    if min(frames, steps, batch_size) < 1:
-        raise ValueError("Frames, steps, and batch size must be positive.")
-    if not 0 <= seed <= 2**63 - 1:
-        raise ValueError("Seed must be between 0 and 2**63 - 1.")
+def read_audio(path: Path, *, frames: int, sample_rate: int, crop_offset: int = 0) -> torch.Tensor:
+    """Decode and resample on CPU before moving audio to the inference device."""
+    if min(frames, sample_rate) < 1 or crop_offset < 0:
+        raise ValueError("Frames and sample rate must be positive, and crop offset must be nonnegative.")
+    samples, original_rate = sf.read(path, dtype="float32", always_2d=True)
+    audio = torch.from_numpy(samples.T.copy())
+    if audio.shape[0] not in (1, 2) or audio.shape[1] == 0 or not torch.isfinite(audio).all():
+        raise ValueError("Expected nonempty, finite mono or stereo audio.")
+    if original_rate != sample_rate:
+        audio = resample(audio, original_rate, sample_rate)
+    if crop_offset >= audio.shape[1]:
+        raise ValueError("Crop offset is beyond the end of the resampled audio.")
+    audio = audio[:, crop_offset:crop_offset + frames]
+    audio = torch.nn.functional.pad(audio, (0, frames - audio.shape[1]))
+    return audio.expand(2, -1).contiguous()
 
-    # V_CRASH schedule and deterministic velocity-based DDIM, as used
-    # by the legacy Dance Diffusion engine. Include the zero-noise endpoint.
-    with torch.autocast(device_type=backend.device.type, enabled=False):
-        times = torch.linspace(1, 0, steps + 1, dtype=backend.dtype, device=backend.device)
-        sigmas = (times * (math.pi / 2)).sin().square()
-        alphas = (1 - sigmas.square()).clamp_min(0).sqrt()
-        timesteps = torch.atan2(sigmas, alphas) * (2 / math.pi)
-        signal = backend.seeded_noise((batch_size, 2, frames), seed)
-        for i in range(steps):
-            velocity = model(signal, timesteps[i].expand(batch_size))
+
+def _crash_schedule(backend: InferenceDevice, steps: int, noise_level: float | None = None):
+    if steps < 1:
+        raise ValueError("Steps must be positive.")
+    if noise_level is not None and not 0 < noise_level <= 1:
+        raise ValueError("Noise level must be greater than zero and at most one.")
+
+    times = torch.linspace(1, 0, steps + 1, dtype=backend.dtype, device=backend.device)
+    sigmas = (times * (math.pi / 2)).sin().square()
+    alphas = (1 - sigmas.square()).clamp_min(0).sqrt()
+    timesteps = torch.atan2(sigmas, alphas) * (2 / math.pi)
+    if noise_level is not None and noise_level < 1:
+        # The legacy variation path starts at the first discrete timestep below the requested level.
+        start = int((timesteps >= noise_level).sum().item())
+        if start == steps:
+            raise ValueError("Noise level is below the first denoising step. Increase steps or noise level.")
+        return timesteps[start:], alphas[start:], sigmas[start:]
+    return timesteps, alphas, sigmas
+
+
+def _ddim(model, signal, schedule):
+    timesteps, alphas, sigmas = schedule
+    with torch.autocast(device_type=signal.device.type, enabled=False):
+        for i in range(len(timesteps) - 1):
+            velocity = model(signal, timesteps[i].expand(signal.shape[0]))
             if velocity.shape != signal.shape or velocity.device != signal.device or velocity.dtype != signal.dtype:
                 raise RuntimeError("Model output must match the input shape, device, and dtype.")
             clean = signal * alphas[i] - velocity * sigmas[i]
             noise = signal * sigmas[i] + velocity * alphas[i]
             signal = clean * alphas[i + 1] + noise * sigmas[i + 1]
-
     if not torch.isfinite(signal).all():
-        raise RuntimeError("Denoising produced non-finite audio.")
+        raise RuntimeError("DDIM produced non-finite audio.")
     return signal
+
+
+def _seeded_noise(backend: InferenceDevice, frames: int, batch_size: int, seed: int):
+    if min(frames, batch_size) < 1:
+        raise ValueError("Frames and batch size must be positive.")
+    if not 0 <= seed <= 2**63 - 1:
+        raise ValueError("Seed must be between 0 and 2**63 - 1.")
+    return backend.seeded_noise((batch_size, 2, frames), seed)
+
+
+def _place_audio(audio: torch.Tensor, backend: InferenceDevice):
+    if audio.ndim != 2 or audio.shape[0] != 2 or audio.shape[1] == 0:
+        raise ValueError("Expected nonempty stereo audio.")
+    return audio.to(device=backend.device, dtype=backend.dtype)
+
+
+@torch.inference_mode()
+def generate_ddim(model, backend: InferenceDevice, *, frames: int, steps: int, seed: int, batch_size: int = 1):
+    schedule = _crash_schedule(backend, steps)
+    noise = _seeded_noise(backend, frames, batch_size, seed)
+    return _ddim(model, noise, schedule)
+
+
+@torch.inference_mode()
+def vary_ddim(model, backend: InferenceDevice, source, *, steps, seed, noise_level, batch_size=1):
+    schedule = _crash_schedule(backend, steps, noise_level)
+    source = _place_audio(source, backend)
+    noise = _seeded_noise(backend, source.shape[-1], batch_size, seed)
+    _, alphas, sigmas = schedule
+    return _ddim(model, source.unsqueeze(0) * alphas[0] + noise * sigmas[0], schedule)
+
+
+def _slerp(source, target, position):
+    # Interpolate each stereo channel, with linear interpolation for silent or
+    # collinear channels where the spherical path is undefined.
+    if position == 0:
+        return source
+    if position == 1:
+        return target
+    epsilon = torch.finfo(source.dtype).eps
+    norm_product = source.norm(dim=-1, keepdim=True) * target.norm(dim=-1, keepdim=True)
+    cosine = (source * target).sum(dim=-1, keepdim=True) / norm_product.clamp_min(epsilon)
+    angle = cosine.clamp(-1, 1).acos()
+    sine = angle.sin()
+    mixed = ((angle * (1 - position)).sin() * source + (angle * position).sin() * target) / sine.clamp_min(epsilon)
+    stable = (norm_product > epsilon) & (sine > 1e-4)
+    return torch.where(stable, mixed, source.lerp(target, position))
+
+
+@torch.inference_mode()
+def interpolate_ddim(model, backend: InferenceDevice, source, target, *, steps, noise_level, position):
+    if not 0 <= position <= 1:
+        raise ValueError("Interpolation position must be between zero and one.")
+    schedule = _crash_schedule(backend, steps, noise_level)
+    source = _place_audio(source, backend)
+    target = _place_audio(target, backend)
+    if source.shape != target.shape:
+        raise ValueError("Source and target audio must have the same shape.")
+    inverted = _ddim(model, torch.stack((source, target)), tuple(part.flip((0,)) for part in schedule))
+    mixed = _slerp(inverted[0], inverted[1], position)
+    return _ddim(model, mixed.unsqueeze(0), schedule)
 
 
 def write_wav(path: Path, signal: torch.Tensor, sample_rate: int) -> None:

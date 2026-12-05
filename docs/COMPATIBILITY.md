@@ -7,11 +7,15 @@ Verified December 4, 2026 on an M4 Max with macOS 27.2.1. The locked setup succe
 | Area | Phase 2 scope |
 | --- | --- |
 | Apple Silicon | Native Python and PyTorch, Tcl/Tk, a model-free Metal convolution, and audio dependencies |
-| Headless generation | CPU and MPS validated with a small synthetic model. The original 14-stage U-Net also generated 65,536 stereo PCM16 frames at 48 kHz with four MPS DDIM steps and synthetic weights. |
-| Legacy app | GUI and checkpoint interoperability with real trained weights still need validation. |
+| Headless inference | CPU and MPS validated with synthetic weights. The original 14-stage U-Net also completed generation, variation, and interpolation on MPS with Harmonai's trained `jmann-small-190k` checkpoint. |
+| Legacy app | GUI startup and workflows still need validation. |
 | Windows | Existing CUDA code is preserved. The RTX 5090 needs a compatible official Blackwell wheel and driver. Windows is outside this macOS lock and awaits a separate lock profile and hardware validation. |
 | Training | Deferred until inference is stable |
 
 TorchAudio 2.11.1 supports Torch 2.11 and later. Its file I/O uses TorchCodec. The Phase 2 WAV check uses SoundFile and validates TorchAudio resampling independently.
 
 The in-memory PCM16 stereo WAV round trip, TorchAudio resampling, FFmpeg 9.0.1 decoding, and SDL dummy mixer checks passed. Host audio playback needs a separate GUI check.
+
+Headless variation and interpolation passed the synthetic CPU and MPS tests. Both CLI modes also ran on MPS with the original U-Net and synthetic weights, producing 32,768-frame stereo PCM16 WAVs at 48 kHz from 24 kHz inputs. Audio decoding and resampling run on CPU before the model runs on the selected device.
+
+The trained checkpoint passed restricted CPU deserialization and exact model key matching. The downloaded file matched the SHA-256 published in [Harmonai's Dance Diffusion notebook](https://github.com/Harmonai-org/sample-generator/blob/main/Dance_Diffusion.ipynb). With generic MPS fallback disabled, model parameters, buffers, and denoising tensors stayed on MPS in float32. The validation used the V_CRASH schedule with 32 requested DDIM steps and produced non-silent stereo PCM16 WAVs of 65,536 frames at 48 kHz. One synchronized run took 0.94 s to load and place the model, 9.50 s to generate a batch of two, 5.23 s for a variation, and 12.50 s for an interpolation. The last two used noise level 0.7. These are single-run observations, with no CPU performance comparison or Metal trace collected for this run.
