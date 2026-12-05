@@ -17,7 +17,15 @@ Local setup data lives in `.venv/`, `.uv-python/`, `.uv-cache/`, and `tmp/`. The
 
 After setup, open the desktop app with `bash start_unix.sh`. Select a checkpoint from the Model File list or add a local `.ckpt` using the Importer tab. Choose **mps** in Compute Backend to require Metal, then select a mode and click **Generate**. Use the Additional Settings tab to choose source and target audio. The Preview panel selects the first generated WAV so you can play or export it. **Normalize WAV** improves the audition level and is enabled by default. Disable it to preserve raw output levels, and disable **Extra headroom** for unity gain. Application preferences live in the checkout's `config/local-settings.json`.
 
+During a batch, the status line shows how many WAVs have been saved and Preview lists each file as it finishes. Click **Stop** to end the current job and keep the completed WAVs. Dance Diffusion and Tiny Audio Diffusion reuse the last loaded checkpoint between renders on the same backend.
+
 The desktop and headless Dance Diffusion modes use deterministic DDIM with the V_CRASH schedule. The desktop also lists the four downloaded Tiny Audio Diffusion drum models for Generation. Select a Tiny model to use its native 44.1 kHz, 32,768-frame format and linear sampling schedule. Keep each Tiny checkpoint paired with its original `config.yaml` under `models/tiny-audio-diffusion/`. See [Compatibility](docs/COMPATIBILITY.md) and [Upstream source](docs/UPSTREAM.md).
+
+### Generate sound effects from a text prompt
+
+With the Small SFX Base checkpoint, config, and T5Gemma text encoder already in `models/stable-audio-3-small-sfx-base/`, set up the optional runtime once with `bash scripts/uv-local.sh --stable-audio sync --locked`. Its separate `runtimes/stable-audio/.venv/` uses the upstream PyTorch version and shares the repository's uv cache and managed Python. Generation uses local model files in offline mode.
+
+Restart Vextra and select **Stable Audio 3 — Small SFX (Base)**, **mps**, and **Generate** after entering a prompt in Main Settings. Start with **2 seconds**, **50 Stable Audio Steps**, and both batch counts set to **1**. Try “Single distorted neuro dubstep bass growl, guttural talking formant movement and a short heavy sub tail. Isolated synthesizer sound effect.” Use seed **−1** to try different results. Stability AI describes the Base weights as intended for fine-tuning and recommends its post-trained checkpoint for direct generation. This integration uses the already-downloaded Base weights. [Stable Audio 3 Small SFX Base model card](https://huggingface.co/stabilityai/stable-audio-3-small-sfx-base)
 
 ### Headless generation preview
 
@@ -34,6 +42,13 @@ Add `--source inputs/source.wav` for a variation. For interpolation, also add `-
 `--device auto` selects the available GPU backend or logs its move to CPU. An explicit GPU selection fails if unavailable. MPS uses float32 with generic CPU fallback disabled. Some legacy checkpoints contain serialized objects that restricted loading rejects. Use weights with a supported tensor-only state dictionary and plain metadata.
 
 Run the synthetic CPU tests with `bash scripts/uv-local.sh run --offline --no-sync python -m unittest discover -s tests -v`. Set `TEST_MPS=1` for the same suite in a shell with Metal access.
+
+To measure checkpoint loading, denoising, and WAV export across cold and warm runs, use:
+
+```sh
+bash scripts/uv-local.sh run --offline --locked python -m scripts.benchmark_render \
+  models/gwf-440k_48000_65536.ckpt --device mps
+```
 
 ### Original toolkit features
 

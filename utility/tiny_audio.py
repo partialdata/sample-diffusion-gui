@@ -93,7 +93,8 @@ def load_tiny(checkpoint: TinyCheckpoint, backend: InferenceDevice):
 
 
 @torch.inference_mode()
-def generate_tiny(model, backend: InferenceDevice, *, frames: int, steps: int, seed: int, batch_size: int):
+def generate_tiny(model, backend: InferenceDevice, *, frames: int, steps: int, seed: int, batch_size: int,
+                  check_cancel=None):
     if min(frames, steps, batch_size) < 1 or not 0 <= seed <= 2**63 - 1:
         raise ValueError("Frames, steps, or batch size invalid, or seed out of range.")
     # Tiny's original VSampler uses the same velocity update with a linear
@@ -101,4 +102,4 @@ def generate_tiny(model, backend: InferenceDevice, *, frames: int, steps: int, s
     times = torch.linspace(1, 0, steps + 1, dtype=backend.dtype, device=backend.device)
     angles = times * (math.pi / 2)
     noise = backend.seeded_noise((batch_size, 2, frames), seed)
-    return denoise_ddim(model, noise, (times, angles.cos(), angles.sin()))
+    return denoise_ddim(model, noise, (times, angles.cos(), angles.sin()), check_cancel=check_cancel)

@@ -1,0 +1,12 @@
+[project]
+name = "vextra-stable-audio-runtime"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["stable-audio-3"]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]
+
+[tool.uv.sources]
+stable-audio-3 = { git = "https://github.com/Stability-AI/stable-audio-3.git", rev = "4007b6f2987bcb760626c2b4ae3e3541753984e9" }

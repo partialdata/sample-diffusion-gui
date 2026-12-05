@@ -106,16 +106,20 @@ def _crash_schedule(backend: InferenceDevice, steps: int, noise_level: float | N
     return timesteps, alphas, sigmas
 
 
-def denoise_ddim(model, signal, schedule):
+def denoise_ddim(model, signal, schedule, *, check_cancel=None):
     timesteps, alphas, sigmas = schedule
     with torch.autocast(device_type=signal.device.type, enabled=False):
         for i in range(len(timesteps) - 1):
+            if check_cancel is not None:
+                check_cancel()
             velocity = model(signal, timesteps[i].expand(signal.shape[0]))
             if velocity.shape != signal.shape or velocity.device != signal.device or velocity.dtype != signal.dtype:
                 raise RuntimeError("Model output must match the input shape, device, and dtype.")
             clean = signal * alphas[i] - velocity * sigmas[i]
             noise = signal * sigmas[i] + velocity * alphas[i]
             signal = clean * alphas[i + 1] + noise * sigmas[i + 1]
+    if check_cancel is not None:
+        check_cancel()
     if not torch.isfinite(signal).all():
         raise RuntimeError("DDIM produced non-finite audio.")
     return signal
@@ -136,19 +140,21 @@ def _place_audio(audio: torch.Tensor, backend: InferenceDevice):
 
 
 @torch.inference_mode()
-def generate_ddim(model, backend: InferenceDevice, *, frames: int, steps: int, seed: int, batch_size: int = 1):
+def generate_ddim(model, backend: InferenceDevice, *, frames: int, steps: int, seed: int, batch_size: int = 1,
+                  check_cancel=None):
     schedule = _crash_schedule(backend, steps)
     noise = _seeded_noise(backend, frames, batch_size, seed)
-    return denoise_ddim(model, noise, schedule)
+    return denoise_ddim(model, noise, schedule, check_cancel=check_cancel)
 
 
 @torch.inference_mode()
-def vary_ddim(model, backend: InferenceDevice, source, *, steps, seed, noise_level, batch_size=1):
+def vary_ddim(model, backend: InferenceDevice, source, *, steps, seed, noise_level, batch_size=1, check_cancel=None):
     schedule = _crash_schedule(backend, steps, noise_level)
     source = _place_audio(source, backend)
     noise = _seeded_noise(backend, source.shape[-1], batch_size, seed)
     _, alphas, sigmas = schedule
-    return denoise_ddim(model, source.unsqueeze(0) * alphas[0] + noise * sigmas[0], schedule)
+    return denoise_ddim(model, source.unsqueeze(0) * alphas[0] + noise * sigmas[0], schedule,
+                        check_cancel=check_cancel)
 
 
 def _slerp(source, target, position):
@@ -176,7 +182,8 @@ def interpolate_ddim(model, backend: InferenceDevice, source, target, *, steps, 
 
 
 @torch.inference_mode()
-def interpolate_positions_ddim(model, backend: InferenceDevice, source, target, *, steps, noise_level, positions):
+def interpolate_positions_ddim(model, backend: InferenceDevice, source, target, *, steps, noise_level, positions,
+                               check_cancel=None):
     if not positions or any(not 0 <= p <= 1 for p in positions):
         raise ValueError("Interpolation positions must be between zero and one.")
     schedule = _crash_schedule(backend, steps, noise_level)
@@ -184,9 +191,10 @@ def interpolate_positions_ddim(model, backend: InferenceDevice, source, target, 
     target = _place_audio(target, backend)
     if source.shape != target.shape:
         raise ValueError("Source and target audio must have the same shape.")
-    inverted = denoise_ddim(model, torch.stack((source, target)), tuple(part.flip((0,)) for part in schedule))
+    reverse = tuple(part.flip((0,)) for part in schedule)
+    inverted = denoise_ddim(model, torch.stack((source, target)), reverse, check_cancel=check_cancel)
     mixed = torch.stack([_slerp(inverted[0], inverted[1], p) for p in positions])
-    return denoise_ddim(model, mixed, schedule)
+    return denoise_ddim(model, mixed, schedule, check_cancel=check_cancel)
 
 
 def write_wav(path: Path, signal: torch.Tensor, sample_rate: int) -> None:

@@ -1,12 +1,14 @@
 from pathlib import Path
 import tempfile
+from threading import Event
 import unittest
+from unittest.mock import patch
 
 import torch
 
 from main_gui import DEFAULTS
 from utility.inference import read_ema_weights
-from utility.render import create_job, import_checkpoint, set_export_level
+from utility.render import RenderModelCache, create_job, import_checkpoint, render, set_export_level
 
 
 class CheckpointImportTests(unittest.TestCase):
@@ -58,3 +60,53 @@ class TinyRenderTests(unittest.TestCase):
             self.assertEqual((job.sample_rate, job.frames), (44100, 32768))
             with self.assertRaisesRegex(ValueError, "supports Generation"):
                 create_job(dict(controls, mode="Variation"), models)
+
+
+class BatchRenderTests(unittest.TestCase):
+    def test_stop_keeps_completed_wav_and_cache_reloads_changed_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "test.ckpt"
+            path.touch()
+            job = create_job(dict(DEFAULTS, model=path.name, output_path=str(root), device="cpu",
+                                  batch_loop="3", steps="2"), root)
+            cancel = Event()
+            files = []
+
+            def completed(path):
+                files.append(path)
+                cancel.set()
+
+            def zero_velocity(signal, timestep):
+                return torch.zeros_like(signal)
+
+            cache = RenderModelCache()
+            with patch("utility.render._load_render_model", return_value=zero_velocity) as load:
+                result = render(job, lambda _: None, cancel=cancel, file_ready=completed, cache=cache)
+                self.assertTrue(result.cancelled)
+                self.assertEqual(result.count, 1)
+                self.assertEqual(list(job.output.glob("batch-*/*.wav")), files)
+                self.assertTrue(files[0].is_file())
+                self.assertEqual(render(job, lambda _: None, cache=cache).count, 3)
+                self.assertEqual(load.call_count, 1)
+                path.write_text("updated")
+                render(job, lambda _: None, cache=cache)
+                self.assertEqual(load.call_count, 2)
+
+    def test_stop_interrupts_ddim_before_export(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "test.ckpt"
+            path.touch()
+            job = create_job(dict(DEFAULTS, model=path.name, output_path=str(root), device="cpu", steps="3"), root)
+            cancel = Event()
+
+            def zero_velocity(signal, timestep):
+                cancel.set()
+                return torch.zeros_like(signal)
+
+            with patch("utility.render._load_render_model", return_value=zero_velocity):
+                result = render(job, lambda _: None, cancel=cancel)
+            self.assertTrue(result.cancelled)
+            self.assertEqual(result.count, 0)
+            self.assertEqual(list(job.output.iterdir()), [])

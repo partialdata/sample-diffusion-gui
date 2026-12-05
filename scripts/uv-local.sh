@@ -3,7 +3,12 @@ set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 root="$(pwd -P)"
-export UV_PROJECT_ENVIRONMENT="$root/.venv"
+project="$root"
+if [[ "${1-}" == "--stable-audio" ]]; then
+    project="$root/runtimes/stable-audio"
+    shift
+fi
+export UV_PROJECT_ENVIRONMENT="$project/.venv"
 export UV_CACHE_DIR="$root/.uv-cache"
 export UV_PYTHON_CACHE_DIR="$UV_CACHE_DIR/python"
 export UV_PYTHON_INSTALL_DIR="$root/.uv-python"
@@ -21,4 +26,4 @@ mkdir -p "$TMPDIR"
 
 # Use the repository paths above even when another environment is active.
 unset VIRTUAL_ENV CONDA_PREFIX UV_CONFIG_FILE UV_NO_CONFIG UV_PYTHON
-exec uv --project "$root" "$@"
+exec uv --project "$project" "$@"

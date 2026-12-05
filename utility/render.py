@@ -20,6 +20,8 @@ from utility.inference import (
     vary_ddim,
     write_wav,
 )
+from utility.stable_audio import LABEL as STABLE_LABEL, SAMPLE_RATE as STABLE_RATE
+from utility.stable_audio import StablePrompt, installed_stable_model, render_stable
 from utility.tiny_audio import TinyCheckpoint, generate_tiny, installed_tiny_models, load_tiny
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,19 +77,30 @@ class RenderJob:
     secondary: Path | None
     merge_ratio: float
     tiny: TinyCheckpoint | None = None
+    stable: StablePrompt | None = None
 
 
 def create_job(values, model_folder):
     choice = values["model"]
     tiny = installed_tiny_models(model_folder).get(choice)
-    model = tiny.path if tiny else model_folder / filename_part(choice)
-    if model.suffix.lower() != ".ckpt" or not model.is_file():
+    stable = None
+    if choice == STABLE_LABEL:
+        model = installed_stable_model(model_folder)
+        if model is None:
+            raise ValueError("The local Stable Audio checkpoint or text encoder is missing.")
+        stable = StablePrompt(values["text_prompt"].strip(), float(values["duration"]), int(values["stable_steps"]))
+        if not stable.prompt or not 0.1 <= stable.duration <= 120 or stable.steps < 1:
+            raise ValueError("Enter a prompt, duration between 0.1 and 120 seconds, and a positive step count.")
+    else:
+        model = tiny.path if tiny else model_folder / filename_part(choice)
+    if not stable and (model.suffix.lower() != ".ckpt" or not model.is_file()):
         raise ValueError("Choose a checkpoint from the Model File list.")
     mode = values["mode"]
     if mode not in MODES:
         raise ValueError("Choose a generation mode.")
-    if tiny and (mode != "Generation" or values["secondary_model"]):
-        raise ValueError("Tiny Audio Diffusion supports Generation. Clear the secondary model before rendering.")
+    if (stable or tiny) and (mode != "Generation" or values["secondary_model"]):
+        label = "Stable Audio" if stable else "Tiny Audio Diffusion"
+        raise ValueError(f"{label} supports Generation. Clear the secondary model before rendering.")
     output = values["output_path"].strip()
     if not output:
         raise ValueError("Choose an output folder.")
@@ -96,13 +109,14 @@ def create_job(values, model_folder):
     secondary = model_folder / filename_part(secondary) if secondary else None
     job = RenderJob(
         model, ROOT / output / mode / batch_name, values["device"], mode,
-        tiny.frames if tiny else native_frames(values["chunk_size"]),
-        tiny.sample_rate if tiny else int(values["sample_rate"]), int(values["steps"]),
+        0 if stable else tiny.frames if tiny else native_frames(values["chunk_size"]),
+        STABLE_RATE if stable else tiny.sample_rate if tiny else int(values["sample_rate"]),
+        stable.steps if stable else int(values["steps"]),
         int(values["batch_size"]), int(values["batch_loop"]), int(values["seed"]),
         values["audio_source"].strip(), values["audio_source_folder"].strip(), values["audio_target"].strip(),
         int(values["crop_offset"]), float(values["noise_level"]), int(values["interpolations_linear"]),
         values["tame"], values["normalize"], values["gen_wave"], values["gen_keys"], float(values["gen_amp"]),
-        secondary, float(values["merge_ratio"]), tiny,
+        secondary, float(values["merge_ratio"]), tiny, stable,
     )
     if min(job.sample_rate, job.steps, job.batch_size, job.loops, job.positions) <= 0:
         raise ValueError("Sample rate, steps, batch counts, and interpolation count must be positive.")
@@ -171,14 +185,105 @@ def _load_render_model(job, backend):
     return primary.to(device=backend.device, dtype=backend.dtype)
 
 
-def render(job, progress):
+class RenderModelCache:
+    """Retain the last loaded model for this desktop session."""
+
+    def __init__(self):
+        self.entry = None
+
+    def clear(self):
+        self.entry = None
+
+    def load(self, job, backend, progress):
+        paths = [job.model]
+        if job.tiny:
+            paths.append(job.model.parent / "config.yaml")
+        if job.secondary:
+            paths.append(job.secondary)
+        identity = []
+        for path in paths:
+            stat = path.stat()
+            identity.append((path.resolve(), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+        key = (identity, backend, job.tiny, job.merge_ratio if job.secondary else None)
+        if self.entry is not None and self.entry[0] == key:
+            progress(f"Using loaded checkpoint on {backend.device}")
+            return self.entry[1]
+        self.clear()
+        progress(f"Loading checkpoint on {backend.device}")
+        model = _load_render_model(job, backend)
+        self.entry = key, model
+        return model
+
+
+class RenderCancelled(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class RenderResult:
+    backend: str
+    count: int
+    cancelled: bool
+
+
+def render(job, progress, *, cancel=None, file_ready=None, cache=None):
+    def check_cancel():
+        if cancel is not None and cancel.is_set():
+            raise RenderCancelled
+
     backend = select_device(job.device)
-    progress(f"Loading checkpoint on {backend.device}")
-    model = _load_render_model(job, backend)
+    count = 0
+    output = None
+    try:
+        check_cancel()
+        if job.stable:
+            if cache is not None:
+                cache.clear()
+            job.output.mkdir(parents=True, exist_ok=True)
+            output = Path(tempfile.mkdtemp(prefix="batch-", dir=job.output))
+            count, stopped = render_stable(ROOT, job, backend, output, progress, file_ready, cancel)
+            return RenderResult(str(backend.device), count, stopped)
+        if cache is None:
+            cache = RenderModelCache()
+        model = cache.load(job, backend, progress)
+        check_cancel()
+        sources, target = _render_inputs(job)
+        check_cancel()
+        job.output.mkdir(parents=True, exist_ok=True)
+        output = Path(tempfile.mkdtemp(prefix="batch-", dir=job.output))
+        per_source = job.positions if job.mode == "Interpolation" else job.batch_size
+        total = job.loops * len(sources) * per_source
+        for batch in range(1, job.loops + 1):
+            for index, item in enumerate(sources, 1):
+                check_cancel()
+                seed = job.seed if job.seed != -1 else randbits(63)
+                label = f"{backend.device} • batch {batch}/{job.loops}"
+                if len(sources) > 1:
+                    label += f" • input {index}/{len(sources)}"
+                progress(f"Saved {count}/{total} • {label} • seed {seed}")
+                audio = _synthesize(job, backend, model, item, target, seed, check_cancel)
+                for number, sample in enumerate(audio, 1):
+                    check_cancel()
+                    path = output / f"{batch:02d}_{index:02d}_{number:02d}_{seed}.wav"
+                    write_wav(path, set_export_level(sample, normalize=job.normalize, tame=job.tame), job.sample_rate)
+                    count += 1
+                    if file_ready is not None:
+                        file_ready(path)
+                    progress(f"Saved {count}/{total} • {label}")
+    except RenderCancelled:
+        backend.synchronize()
+        return RenderResult(str(backend.device), count, True)
+    finally:
+        if output is not None and not any(output.iterdir()):
+            output.rmdir()
+    return RenderResult(str(backend.device), count, False)
 
-    def load(path):
-        return read_audio(ROOT / path, frames=job.frames, sample_rate=job.sample_rate, crop_offset=job.crop_offset)
 
+def _load_audio(job, path):
+    return read_audio(ROOT / path, frames=job.frames, sample_rate=job.sample_rate, crop_offset=job.crop_offset)
+
+
+def _render_inputs(job):
     sources = [job.source]
     if job.mode == "Variation" and job.wave_shape == "None" and job.source_folder and not job.source:
         sources = sorted(path for path in (ROOT / job.source_folder).iterdir()
@@ -187,40 +292,20 @@ def render(job, progress):
             raise ValueError("The input folder contains no supported audio files.")
     if job.mode != "Generation" and job.wave_shape != "None":
         sources = [waveform(job.wave_keys, job.wave_shape, job.frames, job.sample_rate, job.wave_amplitude)]
-    target = load(job.target) if job.mode == "Interpolation" else None
+    target = _load_audio(job, job.target) if job.mode == "Interpolation" else None
+    return sources, target
 
-    job.output.mkdir(parents=True, exist_ok=True)
-    output = Path(tempfile.mkdtemp(prefix="batch-", dir=job.output))
-    written = []
-    try:
-        for batch in range(job.loops):
-            for index, item in enumerate(sources):
-                seed = job.seed if job.seed != -1 else randbits(63)
-                progress(f"{job.mode} on {backend.device} • batch {batch + 1}/{job.loops} • seed {seed}")
-                if job.mode == "Generation":
-                    generate = generate_tiny if job.tiny else generate_ddim
-                    audio = generate(model, backend, frames=job.frames, steps=job.steps,
-                                     seed=seed, batch_size=job.batch_size)
-                else:
-                    source = item if isinstance(item, torch.Tensor) else load(item)
-                    if target is None:
-                        audio = vary_ddim(model, backend, source, steps=job.steps, seed=seed,
-                                          noise_level=job.noise_level, batch_size=job.batch_size)
-                    else:
-                        positions = [0.5] if job.positions == 1 else [
-                            x / (job.positions - 1) for x in range(job.positions)
-                        ]
-                        audio = interpolate_positions_ddim(
-                            model, backend, source, target, steps=job.steps,
-                            noise_level=job.noise_level, positions=positions,
-                        )
-                for number, sample in enumerate(audio, 1):
-                    path = output / f"{batch + 1:02d}_{index + 1:02d}_{number:02d}_{seed}.wav"
-                    write_wav(path, set_export_level(sample, normalize=job.normalize, tame=job.tame), job.sample_rate)
-                    written.append(path)
-    except Exception:
-        for path in written:
-            path.unlink()
-        output.rmdir()
-        raise
-    return str(backend.device), written
+
+def _synthesize(job, backend, model, item, target, seed, check_cancel):
+    if job.mode == "Generation":
+        generate = generate_tiny if job.tiny else generate_ddim
+        return generate(model, backend, frames=job.frames, steps=job.steps, seed=seed,
+                        batch_size=job.batch_size, check_cancel=check_cancel)
+    source = item if isinstance(item, torch.Tensor) else _load_audio(job, item)
+    if target is None:
+        return vary_ddim(model, backend, source, steps=job.steps, seed=seed,
+                         noise_level=job.noise_level, batch_size=job.batch_size, check_cancel=check_cancel)
+    positions = [0.5] if job.positions == 1 else [x / (job.positions - 1) for x in range(job.positions)]
+    return interpolate_positions_ddim(model, backend, source, target, steps=job.steps,
+                                      noise_level=job.noise_level, positions=positions,
+                                      check_cancel=check_cancel)
