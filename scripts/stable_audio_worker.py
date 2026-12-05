@@ -43,7 +43,8 @@ def main():
         seed = randbits(63) if job["seed"] == -1 else job["seed"]
         report(f"Batch {batch}/{job['loops']} on {device} • seed {seed}")
         audio = model.generate(
-            prompt=job["prompt"], duration=job["duration"], steps=job["steps"], cfg_scale=7.0,
+            prompt=job["prompt"], duration=job["duration"], steps=job["steps"],
+            cfg_scale=job["guidance"], sampler_type=job["sampler"],
             seed=seed, batch_size=job["batch_size"], sample_size=config["sample_size"], disable_tqdm=True,
         )
         if not torch.isfinite(audio).all() or audio.abs().amax() <= 1 / 32768:

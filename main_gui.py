@@ -12,19 +12,20 @@ import PySimpleGUI as sg
 import yaml
 
 from utility.device import BACKENDS
-from utility.inference import native_frames, read_audio, write_wav
+from utility.inference import DANCE_SAMPLERS, DDIM, native_frames, read_audio, write_wav
 from utility.render import (
     AUDIO_SUFFIXES, MODES, ROOT, RenderModelCache, create_job, filename_part, import_checkpoint,
     render, variation_files, waveform,
 )
-from utility.stable_audio import LABEL as STABLE_LABEL, SAMPLE_RATE as STABLE_RATE, installed_stable_model
+from utility.stable_audio import SAMPLE_RATE as STABLE_RATE
+from utility.stable_audio import BASE_LABEL, STABLE_MODELS, installed_stable_models
 from utility.tiny_audio import installed_tiny_models
 
 SETTINGS = ROOT / "config" / "local-settings.json"
 PRESETS = ROOT / "presets"
 WAVE_SHAPES = ("None", "Sine", "Square", "Saw")
 GROWL = {
-    "model": STABLE_LABEL, "mode": "Generation", "batch_loop": "1", "batch_size": "1",
+    "model": BASE_LABEL, "mode": "Generation", "batch_loop": "1", "batch_size": "1",
     "seed": "-1", "duration": "2", "stable_steps": "50", "normalize": True, "tame": True,
     "text_prompt": (
         "Single distorted neuro dubstep bass growl, guttural talking formant sweep and a short heavy sub tail. "
@@ -35,7 +36,7 @@ DEFAULTS = {
     "model": "", "device": "auto", "mode": "Generation",
     "output_path": "output", "batch_loop": "1", "batch_size": "1", "custom_batch_name": "",
     "sample_rate": "48000", "chunk_size": "65536", "seed": "-1", "secondary_model": "", "merge_ratio": "0.5",
-    "steps": "32", "noise_level": "0.7", "interpolations_linear": "3", "crop_offset": "0",
+    "steps": "32", "sampler": DDIM, "noise_level": "0.7", "interpolations_linear": "3", "crop_offset": "0",
     "audio_source": "", "audio_source_folder": "", "audio_target": "", "tame": True, "normalize": True,
     "gen_wave": "None", "gen_keys": "C4, C5, C6", "gen_amp": "25",
     "text_prompt": "", "duration": "2", "stable_steps": "50",
@@ -67,10 +68,14 @@ def model_choices(folder):
 
 
 def all_model_choices(folder):
-    choices = [*model_choices(folder), *installed_tiny_models(folder)]
-    if installed_stable_model(folder):
-        choices.append(STABLE_LABEL)
-    return choices
+    return [*model_choices(folder), *installed_tiny_models(folder), *installed_stable_models(folder)]
+
+
+def growl_controls(model_folder):
+    label = next(iter(installed_stable_models(model_folder)), None)
+    if label is None:
+        raise ValueError("Install a local Stable Audio Small SFX model to use the Growl preset.")
+    return GROWL | {"model": label, "stable_steps": str(STABLE_MODELS[label].default_steps)}
 
 
 def take_preset(path, values):
@@ -141,7 +146,8 @@ def build_window(model_folder, *, visible=True):
     dance_models = model_choices(model_folder)
     models = all_model_choices(model_folder)
     for key, choices in (("model", ["", *models]), ("secondary_model", ["", *dance_models]),
-                         ("device", BACKENDS), ("mode", MODES), ("gen_wave", WAVE_SHAPES)):
+                         ("device", BACKENDS), ("mode", MODES), ("gen_wave", WAVE_SHAPES),
+                         ("sampler", DANCE_SAMPLERS)):
         if settings[key] not in choices:
             settings[key] = DEFAULTS[key]
     sg.set_options(
@@ -178,7 +184,8 @@ def build_window(model_folder, *, visible=True):
                                        readonly=True, enable_events=True, size=(28, 1))]
 
     main = [
-        [sg.Button("Growl Preset", disabled=STABLE_LABEL not in models), sg.Button("Load Preset")],
+        [sg.Button("Growl Preset", disabled=not any(model in STABLE_MODELS for model in models)),
+         sg.Button("Load Preset")],
         choice("Model File", "model", ["", *models]),
         choice("Mode", "mode", MODES),
         choice("Compute Backend", "device", BACKENDS),
@@ -210,7 +217,11 @@ def build_window(model_folder, *, visible=True):
          sg.Checkbox("Extra headroom", default=settings["tame"], key="tame",
                      tooltip="Use a −3 dBFS peak with normalization, or reduce raw output by 6 dB.")],
     ]
-    sampler = [field("Steps", "steps"), [sg.Text("", key="sampler_text")]]
+    sampler = [
+        [sg.pin(sg.Column([choice("Sampler", "sampler", DANCE_SAMPLERS)], key="dance_sampler_controls", pad=(0, 0)))],
+        [sg.pin(sg.Column([field("Steps", "steps")], key="generic_step_controls", pad=(0, 0)))],
+        [sg.Text("", key="sampler_text")],
+    ]
     importer = [
         [sg.Text("Import a Dance Diffusion checkpoint into this project's models folder.")],
         [sg.Text("Checkpoint"), sg.Input(key="import_path", size=(35, 1)), sg.FileBrowse(target="import_path")],
@@ -241,15 +252,16 @@ def build_window(model_folder, *, visible=True):
     return window
 
 
-def set_model_fields(window, model, model_folder):
+def set_model_fields(window, model, model_folder, *, reset_stable_steps=False):
     tiny = installed_tiny_models(model_folder).get(model)
-    stable = model == STABLE_LABEL
+    stable = model in STABLE_MODELS
     generation_only = stable or bool(tiny)
     window["mode"].update(disabled=generation_only)
     window["secondary_model"].update(disabled=generation_only)
     window["chunk_size"].update(disabled=generation_only)
     window["sample_rate"].update(disabled=generation_only)
-    window["steps"].update(disabled=stable)
+    window["generic_step_controls"].update(visible=not stable)
+    window["dance_sampler_controls"].update(visible=not generation_only)
     window["Preview Keys"].update(disabled=stable)
     window["Play Source Slice"].update(disabled=generation_only)
     window["Play Target Slice"].update(disabled=generation_only)
@@ -258,9 +270,13 @@ def set_model_fields(window, model, model_folder):
         window["mode"].update("Generation")
         window["secondary_model"].update("")
     if stable:
+        profile = STABLE_MODELS[model]
+        if reset_stable_steps:
+            window["stable_steps"].update(str(profile.default_steps))
         window["sample_rate"].update(STABLE_RATE)
         window["chunk_size"].update("By duration")
-        window["sampler_text"].update("Set Stable Audio Steps in Main Settings.")
+        sampler_name = {"euler": "Euler", "pingpong": "Ping-pong"}[profile.sampler]
+        window["sampler_text"].update(f"{sampler_name} sampler. Adjust Stable Audio Steps in Main Settings.")
         return
     if tiny:
         window["sample_rate"].update(tiny.sample_rate)
@@ -268,7 +284,7 @@ def set_model_fields(window, model, model_folder):
         window["sampler_text"].update("Tiny Audio Diffusion  •  Linear V-sampling  •  float32")
         return
 
-    window["sampler_text"].update("Dance Diffusion  •  DDIM / V_CRASH  •  float32")
+    window["sampler_text"].update("Dance Diffusion  •  V_CRASH schedule  •  float32")
     try:
         _, sample_rate, frames = Path(model).stem.rsplit("_", 2)
         rate = int(sample_rate)
@@ -443,9 +459,9 @@ def run_gui():
                     start_job(window, lambda: import_checkpoint(source, destination, trim))
                     busy = True
                 elif event == "model":
-                    set_model_fields(window, values["model"], model_folder)
+                    set_model_fields(window, values["model"], model_folder, reset_stable_steps=True)
                 elif event == "Growl Preset":
-                    apply_controls(window, GROWL, model_folder)
+                    apply_controls(window, growl_controls(model_folder), model_folder)
                     if not busy:
                         window["status"].update("Growl preset loaded")
                 elif event == "Load Preset":
@@ -506,7 +522,7 @@ def run_gui():
                         else:
                             subprocess.Popen(["xdg-open", str(path.parent)])
                     elif event == "Load As Input":
-                        if values["model"] == STABLE_LABEL or values["model"] in installed_tiny_models(model_folder):
+                        if values["model"] in STABLE_MODELS or values["model"] in installed_tiny_models(model_folder):
                             window["status"].update("Select a Dance Diffusion model to vary an input WAV.")
                         else:
                             window["audio_source"].update(str(path))

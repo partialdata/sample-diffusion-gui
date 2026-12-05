@@ -10,7 +10,10 @@ import torch
 
 from library.audio_diffusion.models import DiffusionAttnUnet1D
 from utility.device import select_device
-from utility.inference import generate_ddim, interpolate_ddim, load_dance_diffusion, read_audio, vary_ddim, write_wav
+from utility.inference import (
+    generate_dance, generate_ddim, interpolate_dance, interpolate_ddim, load_dance_diffusion,
+    read_audio, vary_dance, vary_ddim, write_wav,
+)
 
 
 def tiny_dance_diffusion():
@@ -107,6 +110,34 @@ class InferenceTests(unittest.TestCase):
 
     def test_cpu_audio_inputs(self):
         self.check_audio_inputs("cpu")
+
+    def check_iplms(self, backend_name):
+        backend = select_device(backend_name)
+        torch.manual_seed(17)
+        model = tiny_dance_diffusion().eval().to(backend.device)
+        settings = dict(steps=12, seed=41, frames=512)
+        first = generate_dance(model, backend, sampler="V_IPLMS", **settings)
+        second = generate_dance(model, backend, sampler="V_IPLMS", **settings)
+        baseline = generate_ddim(model, backend, **settings)
+        torch.testing.assert_close(first, second)
+        self.assertFalse(torch.allclose(first, baseline))
+        self.assertEqual((first.device.type, first.dtype), (backend_name, torch.float32))
+        # Use a partial noise level to exercise the multistep history on both
+        # the reversed interpolation schedule and the forward schedule.
+        source = torch.linspace(-0.1, 0.1, 512).repeat(2, 1)
+        audio_options = dict(steps=16, noise_level=0.7, sampler="V_IPLMS")
+        variation = vary_dance(model, backend, source, seed=41, **audio_options)
+        blended = interpolate_dance(model, backend, source, source.roll(64), position=0.5, **audio_options)
+        for result in (variation, blended):
+            self.assertEqual((result.device.type, result.shape), (backend_name, (1, 2, 512)))
+            self.assertTrue(torch.isfinite(result).all())
+
+    def test_cpu_iplms(self):
+        self.check_iplms("cpu")
+
+    @unittest.skipUnless(os.environ.get("TEST_MPS") == "1", "Set TEST_MPS=1 on a Metal-enabled host")
+    def test_mps_iplms(self):
+        self.check_iplms("mps")
 
     @unittest.skipUnless(os.environ.get("TEST_MPS") == "1", "Set TEST_MPS=1 on a Metal-enabled host")
     def test_mps_generation(self):

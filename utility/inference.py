@@ -12,6 +12,13 @@ from torchaudio.functional import resample
 from library.audio_diffusion.models import DiffusionAttnUnet1D
 from utility.device import InferenceDevice
 
+DANCE_SAMPLERS = ("V_DDIM", "V_IPLMS")
+DDIM = DANCE_SAMPLERS[0]
+# Adams–Bashforth history coefficients for v-diffusion's IPLMS. The current
+# estimate is already included in the DDIM transfer.
+IPLMS_HISTORY = ((-1,), (-16, 5), (-59, 37, -9))
+IPLMS_DIVISORS = (2, 12, 24)
+
 
 def native_frames(value) -> int:
     frames = int(value)
@@ -107,7 +114,14 @@ def _crash_schedule(backend: InferenceDevice, steps: int, noise_level: float | N
 
 
 def denoise_ddim(model, signal, schedule, *, check_cancel=None):
+    return denoise_velocity(model, signal, schedule, sampler=DDIM, check_cancel=check_cancel)
+
+
+def denoise_velocity(model, signal, schedule, *, sampler, check_cancel=None):
+    if sampler not in DANCE_SAMPLERS:
+        raise ValueError(f"Unsupported Dance Diffusion sampler: {sampler}")
     timesteps, alphas, sigmas = schedule
+    history = []
     with torch.autocast(device_type=signal.device.type, enabled=False):
         for i in range(len(timesteps) - 1):
             if check_cancel is not None:
@@ -118,10 +132,19 @@ def denoise_ddim(model, signal, schedule, *, check_cancel=None):
             clean = signal * alphas[i] - velocity * sigmas[i]
             noise = signal * sigmas[i] + velocity * alphas[i]
             signal = clean * alphas[i + 1] + noise * sigmas[i + 1]
+            if sampler == "V_IPLMS":
+                if history:
+                    weights = IPLMS_HISTORY[len(history) - 1]
+                    correction = sum(weight * (past - noise) for weight, past in zip(weights, history))
+                    correction = correction / IPLMS_DIVISORS[len(history) - 1]
+                    # Apply the extrapolated noise delta to the DDIM transfer.
+                    # The first step has no history, so it never divides by alpha at t=1.
+                    signal = signal + correction * (sigmas[i + 1] - alphas[i + 1] * sigmas[i] / alphas[i])
+                history = [noise, *history[:2]]
     if check_cancel is not None:
         check_cancel()
     if not torch.isfinite(signal).all():
-        raise RuntimeError("DDIM produced non-finite audio.")
+        raise RuntimeError(f"{sampler} produced non-finite audio.")
     return signal
 
 
@@ -140,21 +163,22 @@ def _place_audio(audio: torch.Tensor, backend: InferenceDevice):
 
 
 @torch.inference_mode()
-def generate_ddim(model, backend: InferenceDevice, *, frames: int, steps: int, seed: int, batch_size: int = 1,
-                  check_cancel=None):
+def generate_dance(model, backend: InferenceDevice, *, frames: int, steps: int, seed: int, batch_size: int = 1,
+                   sampler=DDIM, check_cancel=None):
     schedule = _crash_schedule(backend, steps)
     noise = _seeded_noise(backend, frames, batch_size, seed)
-    return denoise_ddim(model, noise, schedule, check_cancel=check_cancel)
+    return denoise_velocity(model, noise, schedule, sampler=sampler, check_cancel=check_cancel)
 
 
 @torch.inference_mode()
-def vary_ddim(model, backend: InferenceDevice, source, *, steps, seed, noise_level, batch_size=1, check_cancel=None):
+def vary_dance(model, backend: InferenceDevice, source, *, steps, seed, noise_level, batch_size=1,
+               sampler=DDIM, check_cancel=None):
     schedule = _crash_schedule(backend, steps, noise_level)
     source = _place_audio(source, backend)
     noise = _seeded_noise(backend, source.shape[-1], batch_size, seed)
     _, alphas, sigmas = schedule
-    return denoise_ddim(model, source.unsqueeze(0) * alphas[0] + noise * sigmas[0], schedule,
-                        check_cancel=check_cancel)
+    return denoise_velocity(model, source.unsqueeze(0) * alphas[0] + noise * sigmas[0], schedule,
+                            sampler=sampler, check_cancel=check_cancel)
 
 
 def _slerp(source, target, position):
@@ -175,15 +199,16 @@ def _slerp(source, target, position):
 
 
 @torch.inference_mode()
-def interpolate_ddim(model, backend: InferenceDevice, source, target, *, steps, noise_level, position):
-    return interpolate_positions_ddim(
-        model, backend, source, target, steps=steps, noise_level=noise_level, positions=(position,),
+def interpolate_dance(model, backend: InferenceDevice, source, target, *, steps, noise_level, position,
+                      sampler=DDIM):
+    return interpolate_positions_dance(
+        model, backend, source, target, steps=steps, noise_level=noise_level, positions=(position,), sampler=sampler,
     )
 
 
 @torch.inference_mode()
-def interpolate_positions_ddim(model, backend: InferenceDevice, source, target, *, steps, noise_level, positions,
-                               check_cancel=None):
+def interpolate_positions_dance(model, backend: InferenceDevice, source, target, *, steps, noise_level, positions,
+                                sampler=DDIM, check_cancel=None):
     if not positions or any(not 0 <= p <= 1 for p in positions):
         raise ValueError("Interpolation positions must be between zero and one.")
     schedule = _crash_schedule(backend, steps, noise_level)
@@ -192,9 +217,17 @@ def interpolate_positions_ddim(model, backend: InferenceDevice, source, target, 
     if source.shape != target.shape:
         raise ValueError("Source and target audio must have the same shape.")
     reverse = tuple(part.flip((0,)) for part in schedule)
-    inverted = denoise_ddim(model, torch.stack((source, target)), reverse, check_cancel=check_cancel)
+    inverted = denoise_velocity(model, torch.stack((source, target)), reverse, sampler=sampler,
+                                check_cancel=check_cancel)
     mixed = torch.stack([_slerp(inverted[0], inverted[1], p) for p in positions])
-    return denoise_ddim(model, mixed, schedule, check_cancel=check_cancel)
+    return denoise_velocity(model, mixed, schedule, sampler=sampler, check_cancel=check_cancel)
+
+
+# Existing headless callers use these names for the default DDIM path.
+generate_ddim = generate_dance
+vary_ddim = vary_dance
+interpolate_ddim = interpolate_dance
+interpolate_positions_ddim = interpolate_positions_dance
 
 
 def write_wav(path: Path, signal: torch.Tensor, sample_rate: int) -> None:

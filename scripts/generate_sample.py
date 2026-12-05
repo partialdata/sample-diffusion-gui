@@ -6,12 +6,14 @@ from pathlib import Path
 
 from utility.device import BACKENDS, select_device
 from utility.inference import (
-    generate_ddim,
-    interpolate_ddim,
+    DANCE_SAMPLERS,
+    DDIM,
+    generate_dance,
+    interpolate_dance,
     load_dance_diffusion,
     native_frames,
     read_audio,
-    vary_ddim,
+    vary_dance,
     write_wav,
 )
 
@@ -24,6 +26,7 @@ def main():
     parser.add_argument("--frames", type=int, required=True, help="Native checkpoint chunk size")
     parser.add_argument("--sample-rate", type=int, required=True, help="Native checkpoint sample rate")
     parser.add_argument("--steps", type=int, default=20)
+    parser.add_argument("--sampler", choices=DANCE_SAMPLERS, default=DDIM)
     parser.add_argument("--seed", type=int, default=42, help="Random seed for generation or variation")
     parser.add_argument("--source", type=Path, help="Audio input for variation or interpolation")
     parser.add_argument("--target", type=Path, help="Second audio input for interpolation")
@@ -53,16 +56,18 @@ def main():
         target = read_audio(args.target, **input_options) if args.target is not None else None
         model = load_dance_diffusion(args.checkpoint, backend)
         if target is not None:
-            audio = interpolate_ddim(
-                model, backend, source, target,
+            audio = interpolate_dance(
+                model, backend, source, target, sampler=args.sampler,
                 steps=args.steps, noise_level=args.noise_level, position=args.position,
             )
         elif source is not None:
-            audio = vary_ddim(
+            audio = vary_dance(
                 model, backend, source, steps=args.steps, seed=args.seed, noise_level=args.noise_level,
+                sampler=args.sampler,
             )
         else:
-            audio = generate_ddim(model, backend, frames=args.frames, steps=args.steps, seed=args.seed)
+            audio = generate_dance(model, backend, frames=args.frames, steps=args.steps, seed=args.seed,
+                                   sampler=args.sampler)
         write_wav(args.output, audio[0], args.sample_rate)
     except (ValueError, RuntimeError, OSError) as exc:
         parser.exit(1, f"Generation failed: {exc}\n")

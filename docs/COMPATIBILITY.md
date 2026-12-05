@@ -10,13 +10,14 @@ Verified December 4, 2026 on an M4 Max with macOS 27.2.1. The locked setup succe
 | Headless inference | CPU and MPS validated with synthetic weights. The original 14-stage U-Net also completed generation, variation, and interpolation on MPS with Harmonai's trained `jmann-small-190k` checkpoint. |
 | Tiny Audio Diffusion | Kicks, snares, hi-hats, and percussion generated stereo clips on MPS. The desktop supports Generation for these models at 44.1 kHz and 32,768 frames. |
 | Stable Audio 3 Small SFX Base | Generated a two-second, non-silent stereo 44.1 kHz WAV at 50 steps from a text prompt through the desktop on MPS. The pinned, optional runtime uses PyTorch 2.7.1 and loads the checkpoint and T5Gemma encoder from local files in offline mode. |
+| Stable Audio 3 Small SFX | The post-trained checkpoint generated a two-second, non-silent stereo 44.1 kHz WAV through the desktop Growl preset on MPS. The preset used eight Ping-pong steps and guidance 1. The local checkpoint matches the hashes published for Hugging Face revision `05ca3857881c94a2b84026b1111c537d78f5f9f0`. |
 | Desktop app | A native Tk integration run on the M4 Max used the verified trained checkpoint for generation, variation, interpolation, and batch rendering on MPS. It also exercised model blending with two loads of the same checkpoint, trimming, source selection from Preview, and WAV export. |
 | Windows | Existing CUDA code is preserved. The RTX 5090 needs a compatible official Blackwell wheel and driver. Windows is outside this macOS lock and awaits a separate lock profile and hardware validation. |
 | Training | Deferred until inference is stable |
 
 TorchAudio 2.11.1 supports Torch 2.11 and later. Its file I/O uses TorchCodec. The Phase 2 WAV check uses SoundFile and validates TorchAudio resampling independently.
 
-The in-memory PCM16 stereo WAV round trip, TorchAudio resampling, FFmpeg 9.0.1 decoding, and SDL dummy mixer checks passed. A later desktop test used CoreAudio and confirmed the playback channel was active while auditioning a cropped input. The desktop uses native file pickers, audio drop targets, and the DDIM / V_CRASH sampler pair. The other original sampler choices and training workflow await restoration or validation.
+The in-memory PCM16 stereo WAV round trip, TorchAudio resampling, FFmpeg 9.0.1 decoding, and SDL dummy mixer checks passed. A later desktop test used CoreAudio and confirmed the playback channel was active while auditioning a cropped input. The desktop uses native file pickers, audio drop targets, and the V_CRASH schedule with a choice of DDIM or V_IPLMS. The remaining sampler choices and training workflow await restoration or validation.
 
 Headless variation and interpolation passed the synthetic CPU and MPS tests. Both CLI modes also ran on MPS with the original U-Net and synthetic weights, producing 32,768-frame stereo PCM16 WAVs at 48 kHz from 24 kHz inputs. Audio decoding and resampling run on CPU before the model runs on the selected device.
 
@@ -27,3 +28,5 @@ On December 5, 2026, the desktop showed the first Tiny Audio WAV during a ten-re
 On the same M4 Max, `scripts.benchmark_render` timed the GWF checkpoint with 65,536 frames, 32 DDIM steps, and seed 42. With GPU synchronization at each timing boundary, the cold load took 0.962 s and both cached lookups took about 0.1 ms. Denoising took 6.76–6.90 s and WAV export took 4.1–5.3 ms across the three runs.
 
 The Growl preset workflow was exercised through the desktop on MPS. The saved preset contained the original prompt and the actual seed for a random take, and loading it restored both with the current output folder. TkDND loaded on native macOS, and simulated drop callbacks accepted source, target, and folder paths containing spaces.
+
+V_IPLMS passed the CPU and MPS regression suite and generated non-silent stereo 48 kHz WAVs with the local GWF checkpoint in all three desktop modes. The desktop smoke test used 65,536 frames and 16 requested steps with seed 42. Variation and Interpolation used noise level 0.7.

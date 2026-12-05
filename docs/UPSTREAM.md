@@ -2,7 +2,7 @@
 
 This project is a fork of [Dion Timmer's Vextra Diffusion Toolkit](https://github.com/diontimmer/sample-diffusion-gui). The fork baseline is `b2ecd9854390ea7f3b004c585c7abe82a94900ec`. The local training code credits [Harmonai's sample-generator](https://github.com/Harmonai-org/sample-generator) and the trimming code credits Twobob.
 
-Use these exact source baselines when restoring the inference integration. The headless preview reuses the repository's training U-Net and implements the deterministic DDIM and V_CRASH equations from the original inference path. Its runtime dependencies are supplied by the macOS lockfile.
+Use these exact source baselines when restoring the inference integration. The desktop and headless paths reuse the repository's training U-Net and implement deterministic DDIM and improved pseudo linear multistep (IPLMS) sampling with the V_CRASH schedule. The IPLMS implementation follows the v-diffusion noise extrapolation equations and writes the first transfer in velocity form so the pure-noise endpoint stays finite in float32. Its runtime dependencies are supplied by the macOS lockfile.
 
 | Component | Source baseline |
 | --- | --- |

@@ -11,17 +11,19 @@ import torch
 
 from utility.device import select_device
 from utility.inference import (
+    DANCE_SAMPLERS,
+    DDIM,
     read_ema_weights,
-    generate_ddim,
-    interpolate_positions_ddim,
+    generate_dance,
+    interpolate_positions_dance,
     load_dance_diffusion,
     native_frames,
     read_audio,
-    vary_ddim,
+    vary_dance,
     write_wav,
 )
-from utility.stable_audio import LABEL as STABLE_LABEL, SAMPLE_RATE as STABLE_RATE
-from utility.stable_audio import StablePrompt, installed_stable_model, render_stable
+from utility.stable_audio import SAMPLE_RATE as STABLE_RATE
+from utility.stable_audio import STABLE_MODELS, StablePrompt, installed_stable_models, render_stable
 from utility.tiny_audio import TinyCheckpoint, generate_tiny, installed_tiny_models, load_tiny
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,17 +80,20 @@ class RenderJob:
     merge_ratio: float
     tiny: TinyCheckpoint | None = None
     stable: StablePrompt | None = None
+    sampler: str = DDIM
 
 
 def create_job(values, model_folder):
     choice = values["model"]
     tiny = installed_tiny_models(model_folder).get(choice)
     stable = None
-    if choice == STABLE_LABEL:
-        model = installed_stable_model(model_folder)
+    if choice in STABLE_MODELS:
+        model = installed_stable_models(model_folder).get(choice)
         if model is None:
             raise ValueError("The local Stable Audio checkpoint or text encoder is missing.")
-        stable = StablePrompt(values["text_prompt"].strip(), float(values["duration"]), int(values["stable_steps"]))
+        profile = STABLE_MODELS[choice]
+        stable = StablePrompt(values["text_prompt"].strip(), float(values["duration"]),
+                              int(values.get("stable_steps", profile.default_steps)), profile)
         if not stable.prompt or not 0.1 <= stable.duration <= 120 or stable.steps < 1:
             raise ValueError("Enter a prompt, duration between 0.1 and 120 seconds, and a positive step count.")
     else:
@@ -98,6 +103,9 @@ def create_job(values, model_folder):
     mode = values["mode"]
     if mode not in MODES:
         raise ValueError("Choose a generation mode.")
+    sampler = values.get("sampler", DDIM)
+    if sampler not in DANCE_SAMPLERS and not (tiny or stable):
+        raise ValueError("Choose a Dance Diffusion sampler.")
     if (stable or tiny) and (mode != "Generation" or values["secondary_model"]):
         label = "Stable Audio" if stable else "Tiny Audio Diffusion"
         raise ValueError(f"{label} supports Generation. Clear the secondary model before rendering.")
@@ -116,7 +124,7 @@ def create_job(values, model_folder):
         values["audio_source"].strip(), values["audio_source_folder"].strip(), values["audio_target"].strip(),
         int(values["crop_offset"]), float(values["noise_level"]), int(values["interpolations_linear"]),
         values["tame"], values["normalize"], values["gen_wave"], values["gen_keys"], float(values["gen_amp"]),
-        secondary, float(values["merge_ratio"]), tiny, stable,
+        secondary, float(values["merge_ratio"]), tiny, stable, sampler,
     )
     if min(job.sample_rate, job.steps, job.batch_size, job.loops, job.positions) <= 0:
         raise ValueError("Sample rate, steps, batch counts, and interpolation count must be positive.")
@@ -303,14 +311,15 @@ def _render_inputs(job):
 
 def _synthesize(job, backend, model, item, target, seed, check_cancel):
     if job.mode == "Generation":
-        generate = generate_tiny if job.tiny else generate_ddim
-        return generate(model, backend, frames=job.frames, steps=job.steps, seed=seed,
-                        batch_size=job.batch_size, check_cancel=check_cancel)
+        options = dict(frames=job.frames, steps=job.steps, seed=seed, batch_size=job.batch_size,
+                       check_cancel=check_cancel)
+        if job.tiny:
+            return generate_tiny(model, backend, **options)
+        return generate_dance(model, backend, sampler=job.sampler, **options)
     source = item if isinstance(item, torch.Tensor) else _load_audio(job, item)
     if target is None:
-        return vary_ddim(model, backend, source, steps=job.steps, seed=seed,
-                         noise_level=job.noise_level, batch_size=job.batch_size, check_cancel=check_cancel)
+        return vary_dance(model, backend, source, steps=job.steps, seed=seed, sampler=job.sampler,
+                          noise_level=job.noise_level, batch_size=job.batch_size, check_cancel=check_cancel)
     positions = [0.5] if job.positions == 1 else [x / (job.positions - 1) for x in range(job.positions)]
-    return interpolate_positions_ddim(model, backend, source, target, steps=job.steps,
-                                      noise_level=job.noise_level, positions=positions,
-                                      check_cancel=check_cancel)
+    return interpolate_positions_dance(model, backend, source, target, steps=job.steps, sampler=job.sampler,
+                                       noise_level=job.noise_level, positions=positions, check_cancel=check_cancel)

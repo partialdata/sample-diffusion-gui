@@ -7,9 +7,10 @@ from unittest.mock import patch
 
 import torch
 
-from main_gui import DEFAULTS, GROWL, load_preset, source_slice, take_preset
+from main_gui import DEFAULTS, GROWL, growl_controls, load_preset, source_slice, take_preset
 from utility.inference import read_audio, read_ema_weights, write_wav
 from utility.render import RenderModelCache, create_job, import_checkpoint, render, set_export_level
+from utility.stable_audio import BASE_LABEL, POST_TRAINED_LABEL
 
 
 class CheckpointImportTests(unittest.TestCase):
@@ -133,6 +134,21 @@ class DesktopWorkflowTests(unittest.TestCase):
             self.assertEqual(restored["text_prompt"], GROWL["text_prompt"])
             self.assertEqual(restored["output_path"], "current/output")
             self.assertEqual(preset["sample"], 3)
+
+            self.assertEqual(growl_controls(root)["model"], BASE_LABEL)
+            upgraded_model = root / "stable-audio-3-small-sfx"
+            upgraded_model.mkdir()
+            (upgraded_model / "t5gemma-b-b-ul2").symlink_to(encoder, target_is_directory=True)
+            (upgraded_model / "model.safetensors").touch()
+            (upgraded_model / "model_config.json").touch()
+            upgraded_controls = DEFAULTS | growl_controls(root)
+            self.assertEqual(upgraded_controls["model"], POST_TRAINED_LABEL)
+            upgraded = create_job(upgraded_controls, root)
+            self.assertEqual((upgraded.model, upgraded.steps), (upgraded_model, 8))
+            self.assertEqual((upgraded.stable.model.sampler, upgraded.stable.model.guidance), ("pingpong", 1))
+            restored = create_job(load_preset(path, "current/output", root), root)
+            self.assertEqual((restored.model, restored.steps), (model, 50))
+            self.assertEqual((restored.stable.model.sampler, restored.stable.model.guidance), ("euler", 7))
 
     def test_source_audition_uses_render_crop_after_resampling(self):
         with tempfile.TemporaryDirectory() as directory:

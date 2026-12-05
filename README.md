@@ -2,6 +2,8 @@
 
 GUI toolkit for Dance Diffusion audio generation, variations, interpolation, and model utilities.
 
+Start with the [Vextra user guide](docs/USER_GUIDE.md) for text prompts, WAV variations, interpolation, drums, and saving presets.
+
 ### Apple Silicon development setup
 
 Open a native ARM64 shell with `uv` (0.12.5 was used to create this environment) and an existing `ffmpeg` on PATH. The setup uses uv's managed Python and prebuilt wheels. Run from the repository root:
@@ -21,19 +23,19 @@ During a batch, the status line shows how many WAVs have been saved and Preview 
 
 Drop a file onto **Input Audio Path** or **Interpolation Target**, or drop a folder onto **Input Folder for Variation**. Use **Play Source Slice** and **Play Target Slice** to hear the audio that goes into inference at the current crop offset and chunk size. The offset is measured in frames after resampling to the model sample rate. For a variation folder, the preview plays the first eligible file in filename order.
 
-The desktop and headless Dance Diffusion modes use deterministic DDIM with the V_CRASH schedule. The desktop also lists the four downloaded Tiny Audio Diffusion drum models for Generation. Select a Tiny model to use its native 44.1 kHz, 32,768-frame format and linear sampling schedule. Keep each Tiny checkpoint paired with its original `config.yaml` under `models/tiny-audio-diffusion/`. See [Compatibility](docs/COMPATIBILITY.md) and [Upstream source](docs/UPSTREAM.md).
+Dance Diffusion defaults to deterministic DDIM with the V_CRASH schedule. Select **V_IPLMS** in **Sampler Settings** to try the original Vextra sampler for Generation, Variation, or Interpolation. A saved render preset includes this choice. The desktop also lists the four Tiny Audio Diffusion drum models for Generation. Select a Tiny model to use its native 44.1 kHz, 32,768-frame format and linear sampling schedule. Keep each Tiny checkpoint paired with its original `config.yaml` under `models/tiny-audio-diffusion/`. See [Compatibility](docs/COMPATIBILITY.md) and [Upstream source](docs/UPSTREAM.md).
 
 ### Generate sound effects from a text prompt
 
-With the Small SFX Base checkpoint, config, and T5Gemma text encoder already in `models/stable-audio-3-small-sfx-base/`, set up the optional runtime once with `bash scripts/uv-local.sh --stable-audio sync --locked`. Its separate `runtimes/stable-audio/.venv/` uses the upstream PyTorch version and shares the repository's uv cache and managed Python. Generation uses local model files in offline mode.
+Set up the optional runtime once with `bash scripts/uv-local.sh --stable-audio sync --locked`. Its separate `runtimes/stable-audio/.venv/` uses the upstream PyTorch version and shares the repository's uv cache and managed Python. Generation runs offline with each checkpoint, config, and T5Gemma text encoder in its model directory under `models/`. Use `stable-audio-3-small-sfx/` for the post-trained checkpoint and `stable-audio-3-small-sfx-base/` for Base.
 
-Restart Vextra and click **Growl Preset** in Main Settings to select **Stable Audio 3 — Small SFX (Base)** and set up a single two-second render at 50 steps. Choose **mps** for Metal, edit the text prompt to shape the sound, then click **Generate**. Use seed **−1** to try different takes. Stability AI describes the Base weights as intended for fine-tuning and recommends its post-trained checkpoint for direct generation. This integration uses the already-downloaded Base weights. [Stable Audio 3 Small SFX Base model card](https://huggingface.co/stabilityai/stable-audio-3-small-sfx-base)
+Click **Growl Preset** in Main Settings to set up a single two-second render. The preset prefers **Stable Audio 3 — Small SFX** when installed, using the post-trained defaults of 8 steps, Ping-pong sampling, and guidance 1. If only **Small SFX (Base)** is installed, it uses 50 steps, Euler sampling, and guidance 7. Choose **mps** for Metal, edit the text prompt, and click **Generate**. Use seed **−1** to try different takes. [Small SFX model card](https://huggingface.co/stabilityai/stable-audio-3-small-sfx) · [Small SFX Base model card](https://huggingface.co/stabilityai/stable-audio-3-small-sfx-base)
 
 When you find a keeper, select it in Preview and click **Save Preset**. This saves the settings used for that render, including the actual seed even if you started with seed **−1**. Presets default to the project-local `presets/` folder. **Load Preset** restores the render controls with your current output folder. For a batch, the JSON also records the take's position in the batch.
 
 ### Headless generation preview
 
-The headless command supports deterministic DDIM generation, variation, and interpolation with the original stereo Dance Diffusion U-Net. Supply a local checkpoint with compatible EMA weights, and set the frame count and sample rate to that model's native values. For example, with a 65,536-frame, 48 kHz checkpoint:
+The headless command supports generation, variation, and interpolation with the original stereo Dance Diffusion U-Net. Add `--sampler V_IPLMS` to select the original Vextra sampler. Supply a local checkpoint with compatible EMA weights, and set the frame count and sample rate to that model's native values. For example, with a 65,536-frame, 48 kHz checkpoint:
 
 ```sh
 bash scripts/uv-local.sh run --offline --no-sync python -m scripts.generate_sample \

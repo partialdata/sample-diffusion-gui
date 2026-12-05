@@ -8,9 +8,23 @@ import subprocess
 import tempfile
 from threading import Event
 
-LABEL = "Stable Audio 3 — Small SFX (Base)"
-DIRECTORY = "stable-audio-3-small-sfx-base"
+BASE_LABEL = "Stable Audio 3 — Small SFX (Base)"
+POST_TRAINED_LABEL = "Stable Audio 3 — Small SFX"
 SAMPLE_RATE = 44100
+
+
+@dataclass(frozen=True)
+class StableModel:
+    directory: str
+    default_steps: int
+    guidance: float
+    sampler: str
+
+
+STABLE_MODELS = {
+    POST_TRAINED_LABEL: StableModel("stable-audio-3-small-sfx", 8, 1.0, "pingpong"),
+    BASE_LABEL: StableModel("stable-audio-3-small-sfx-base", 50, 7.0, "euler"),
+}
 
 
 @dataclass(frozen=True)
@@ -18,15 +32,20 @@ class StablePrompt:
     prompt: str
     duration: float
     steps: int
+    model: StableModel
 
 
-def installed_stable_model(model_folder):
-    folder = model_folder / DIRECTORY
+def installed_stable_models(model_folder):
     required = (
         "model.safetensors", "model_config.json", "t5gemma-b-b-ul2/config.json",
         "t5gemma-b-b-ul2/model.safetensors", "t5gemma-b-b-ul2/tokenizer.json",
     )
-    return folder if all((folder / name).is_file() for name in required) else None
+    installed = {}
+    for label, model in STABLE_MODELS.items():
+        folder = model_folder / model.directory
+        if all((folder / name).is_file() for name in required):
+            installed[label] = folder
+    return installed
 
 
 def render_stable(root, job, backend, output, progress, file_ready, cancel):
@@ -55,6 +74,7 @@ def render_stable(root, job, backend, output, progress, file_ready, cancel):
         request = dict(
             model_folder=str(job.model.resolve()), staging=directory, device=backend.device.type,
             prompt=job.stable.prompt, duration=job.stable.duration, steps=job.stable.steps,
+            guidance=job.stable.model.guidance, sampler=job.stable.model.sampler,
             loops=job.loops, batch_size=job.batch_size, seed=job.seed, normalize=job.normalize, tame=job.tame,
         )
         status_path = staging / "status"
