@@ -10,6 +10,13 @@ export TMPDIR="$root/tmp"
 mkdir -p "$TMPDIR"
 cd "$root/desktop"
 
+app="$CARGO_TARGET_DIR/debug/bundle/macos/Vextra.app"
+
+build_app() {
+    node_modules/.bin/tauri build --debug --bundles app --no-sign --ci \
+        --config '{"bundle":{"icon":["icons/icon.png"]}}' -- --locked --offline
+}
+
 case "${1:-dev}" in
     setup)
         npm ci --no-audit --no-fund
@@ -21,5 +28,15 @@ case "${1:-dev}" in
         cargo check --locked --manifest-path src-tauri/Cargo.toml
         ;;
     dev) npm run desktop ;;
-    *) echo "Usage: bash scripts/desktop-dev.sh [setup|check|dev]" >&2; exit 2 ;;
+    app) build_app ;;
+    launch)
+        if [[ ! -x "$app/Contents/MacOS/vextra-desktop" || ! -f "$app/Contents/Info.plist" ]]; then
+            if [[ ! -x node_modules/.bin/tauri ]]; then
+                bash "$root/scripts/desktop-dev.sh" setup
+            fi
+            build_app
+        fi
+        exec "$app/Contents/MacOS/vextra-desktop"
+        ;;
+    *) echo "Usage: bash scripts/desktop-dev.sh [setup|check|dev|app|launch]" >&2; exit 2 ;;
 esac

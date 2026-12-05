@@ -21,6 +21,13 @@ const MAX_PREVIEW_BYTES: u64 = 32 * 1024 * 1024;
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     Workspace,
+    GrowlPreset,
+    ImportWav {
+        path: PathBuf,
+    },
+    PreviewTake {
+        id: String,
+    },
     Preferences {
         settings: Value,
     },
@@ -192,6 +199,7 @@ fn read_wav(root: &Path, path: PathBuf) -> Result<Response, String> {
 #[serde(rename_all = "snake_case")]
 enum Picker {
     Audio,
+    Wav,
     Folder,
     Checkpoint,
     Preset,
@@ -210,6 +218,9 @@ async fn pick_path(
         let choice = match kind {
             Picker::Audio => dialog
                 .add_filter("Audio", &["wav", "flac", "ogg", "aif", "aiff", "mp3"])
+                .blocking_pick_file(),
+            Picker::Wav => dialog
+                .add_filter("WAV audio", &["wav"])
                 .blocking_pick_file(),
             Picker::Folder => dialog.blocking_pick_folder(),
             Picker::Checkpoint => dialog

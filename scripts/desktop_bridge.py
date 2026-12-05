@@ -8,16 +8,19 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
 
+import soundfile as sf
 import yaml
 
 from utility.inference import native_frames, write_wav
 from utility.render import ROOT, RenderModelCache, create_job, filename_part, import_checkpoint, render
-from utility.render_settings import DEFAULTS, GROWL, model_choices, preset_controls, source_slice, take_preset
+from utility.render_settings import DEFAULTS, GROWL, growl_controls, model_choices, preset_controls, source_slice, take_preset
 from utility.stable_audio import SAMPLE_RATE, STABLE_MODELS, installed_stable_models
 from utility.take_history import TakeHistory
 from utility.tiny_audio import installed_tiny_models
 
 logger = logging.getLogger(__name__)
+MAX_PREVIEW_BYTES = 32 * 1024 * 1024  # Matches the desktop IPC preview limit.
+LONG_PREVIEW_SECONDS = 30
 
 
 def describe_take(take):
@@ -35,6 +38,7 @@ def describe_take(take):
         "created": take.created // 1_000_000,
         "kept": bool(take.name),
         "path": str(path) if local and path.is_file() else None,
+        "preview_slice": local and path.is_file() and path.stat().st_size > MAX_PREVIEW_BYTES,
     }
 
 
@@ -140,6 +144,42 @@ def serve(stream):
                         staged = Path(stage) / preferences.name
                         staged.write_text(json.dumps(request["settings"], indent=2) + "\n", encoding="utf-8")
                         staged.replace(preferences)
+                elif command == "growl_preset":
+                    preset = growl_controls(model_folder)
+                    emit("growl_preset", settings=preset | {"sample_rate": str(SAMPLE_RATE), "chunk_size": "0",
+                                                          "secondary_model": ""})
+                elif command == "import_wav":
+                    source = Path(request["path"]).resolve()
+                    if source.suffix.lower() != ".wav" or not source.is_file():
+                        raise ValueError("Choose a WAV audio file.")
+                    info = sf.info(source)
+                    if info.format not in {"WAV", "WAVEX", "RF64"} or not info.frames:
+                        raise ValueError("Choose a nonempty WAV audio file.")
+                    with takes_lock:
+                        imported = history.new_take(source, {"version": 1, "settings": {}, "wav": source.name})
+                        take = takes.get(imported.folder.name, imported)
+                        if not take.name or not take.keeper.is_file():
+                            take = history.keep(take, take.name or source.stem)
+                            takes[take.folder.name] = take
+                    emit("wav_imported", take=describe_take(take))
+                elif command == "preview_take":
+                    with takes_lock:
+                        take = takes[request["id"]]
+                    path = take.audio.resolve()
+                    if not path.is_relative_to(ROOT):
+                        raise ValueError("Import the WAV into the project before previewing it.")
+                    with sf.SoundFile(path) as audio:
+                        # Limit both the number of seconds and the IPC payload size.
+                        frames = min(audio.samplerate * LONG_PREVIEW_SECONDS,
+                                     (MAX_PREVIEW_BYTES - 4096) // (audio.channels * 2))
+                        preview = audio.read(frames, dtype="float32", always_2d=True)
+                        rate = audio.samplerate
+                    with TemporaryDirectory(dir=scratch.name) as stage:
+                        staged = Path(stage) / "preview.wav"
+                        sf.write(staged, preview, rate, subtype="PCM_16")
+                        destination = Path(scratch.name) / "preview.wav"
+                        staged.replace(destination)
+                    emit("preview_take", id=request["id"], path=str(destination), seconds=len(preview) / rate)
                 elif command == "generate":
                     if thread is not None and thread.is_alive():
                         raise ValueError("A render is already running.")

@@ -9,6 +9,7 @@ export type Take = {
   created: number;
   kept: boolean;
   path: string | null;
+  preview_slice: boolean;
 };
 
 export type Model = { id: string; kind: "stable" | "dance" | "tiny"; steps: number; rate: number; frames: number };
@@ -45,7 +46,9 @@ export type Settings = {
 };
 
 type Request =
-  | { command: "workspace" | "stop" }
+  | { command: "workspace" | "stop" | "growl_preset" }
+  | { command: "import_wav"; path: string }
+  | { command: "preview_take"; id: string }
   | { command: "keep"; id: string; name: string }
   | { command: "generate" | "preferences"; settings: Settings }
   | { command: "audition"; settings: Settings; target: boolean }
@@ -56,7 +59,9 @@ type Request =
 
 export type Message =
   | { event: "workspace"; models: Model[]; takes: Take[]; defaults: Settings; settings: Settings | null }
-  | { event: "take" | "kept"; take: Take }
+  | { event: "take" | "kept" | "wav_imported"; take: Take }
+  | { event: "growl_preset"; settings: Partial<Settings> }
+  | { event: "preview_take"; id: string; path: string; seconds: number }
   | { event: "imported"; models: Model[]; model: string }
   | { event: "settings"; settings: Settings }
   | { event: "audition"; path: string; title: string }
@@ -75,7 +80,7 @@ export function subscribe(receive: (message: Message) => void) {
   return listen<Message>("vextra-message", ({ payload }) => receive(payload));
 }
 
-export function pickPath(kind: "audio" | "folder" | "checkpoint" | "preset" | "save_wav" | "save_preset", name?: string) {
+export function pickPath(kind: "audio" | "wav" | "folder" | "checkpoint" | "preset" | "save_wav" | "save_preset", name?: string) {
   return invoke<string | null>("pick_path", { kind, name });
 }
 

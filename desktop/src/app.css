@@ -133,6 +133,8 @@ button.primary:hover:not(:disabled) { background: #ffc098; }
   gap: 8px;
 }
 .section-heading { justify-content: space-between; }
+.heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.takes-header { flex-wrap: wrap; }
 .file-row button { flex: none; }
 .studio-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .advanced-controls { display: grid; gap: 12px; margin-top: 12px; }

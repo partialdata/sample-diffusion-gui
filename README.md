@@ -34,9 +34,11 @@ bash scripts/desktop-dev.sh setup
 bash scripts/desktop-dev.sh dev
 ```
 
+To launch without a dev server, double-click **Open Vextra.command** in Finder. The first launch builds a local Mac app inside `desktop/src-tauri/target/`. Run `bash scripts/desktop-dev.sh app` to rebuild it after updating the UI.
+
 Use `bash scripts/desktop-dev.sh check` for the Svelte type check, frontend build, and locked Rust check. npm and Cargo dependencies and build files stay in `.npm-cache/`, `.cargo-cache/`, `desktop/node_modules/`, `desktop/dist/`, and `desktop/src-tauri/target/`. Python continues to use the repository's uv environments. See the [Studio workflow](docs/USER_GUIDE.md#open-vextra-studio) for the controls.
 
-Verified on Apple Silicon with Stable Audio 3 Small SFX, GWF WAV variation and interpolation, and Tiny Audio Diffusion drums. Studio’s render bridge also passed source audition, preset round-trip, WAV export, and local checkpoint import checks. Windows and CUDA validation are pending.
+Verified on Apple Silicon with Stable Audio 3 Small SFX, GWF WAV variation and interpolation, and Tiny Audio Diffusion drums. Studio’s render bridge also passed source audition, preset round-trip, WAV export, and local checkpoint import checks. The local Mac launcher was verified with external WAV import, Metal variation and blending, cancellation, and reopening an imported keeper after restart. Windows and CUDA validation are pending.
 
 ### Generate sound effects from a text prompt
 

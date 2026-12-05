@@ -22,6 +22,8 @@
   let takeView = $state<"recent" | "latest" | "keepers">("recent");
   let latest = $state<string[]>([]);
   let auditionTitle = $state("");
+  let previewSeconds = $state(0);
+  let importingWav = $state(false);
   let volume = $state(100);
 
   let selected = $state<Take | null>(null);
@@ -113,8 +115,28 @@
         engineError = false;
         status = "Render settings loaded";
         break;
+      case "growl_preset":
+        if (settings) settings = { ...settings, ...message.settings };
+        engineError = false;
+        status = "Growl preset loaded";
+        break;
+      case "wav_imported":
+        importingWav = false;
+        engineError = false;
+        takeView = "keepers";
+        putTake(message.take);
+        void selectTake(message.take);
+        status = "WAV imported into Keepers";
+        break;
+      case "preview_take":
+        if (selected?.id === message.id) {
+          previewSeconds = message.seconds;
+          void loadPreview(message.path);
+        }
+        break;
       case "audition":
         selected = null;
+        previewSeconds = 0;
         auditionTitle = message.title;
         void loadPreview(message.path);
         break;
@@ -145,11 +167,14 @@
         }
         if (message.request === "keep") saving = false;
         if (message.request === "import_model") importing = false;
+        if (message.request === "import_wav") importingWav = false;
+        if (message.request === "preview_take") loading = false;
         report(message.message);
         break;
       case "offline":
         ready = rendering = stopping = saving = importing = false;
         activeBackend = "";
+        importingWav = false;
         report("The local engine exited. Reopen Vextra to reconnect.");
         break;
     }
@@ -174,11 +199,22 @@
     };
   });
 
-  function selectTake(take: Take) {
+  async function selectTake(take: Take) {
     auditionTitle = "";
+    previewSeconds = 0;
     selected = take;
     name = take.kept ? take.title : "";
-    return loadPreview(take.path);
+    if (!take.preview_slice) return loadPreview(take.path);
+    void loadPreview(null);
+    loading = true;
+    try {
+      await send({ command: "preview_take", id: take.id });
+    } catch (error) {
+      if (selected?.id === take.id) {
+        loading = false;
+        previewError = String(error);
+      }
+    }
   }
 
   async function loadPreview(path: string | null) {
@@ -247,6 +283,26 @@
       const path = await pickPath("preset");
       if (path) await send({ command: "load_preset", path, output: settings.output_path });
     } catch (error) {
+      report(error);
+    }
+  }
+
+  async function loadGrowlPreset() {
+    try {
+      await send({ command: "growl_preset" });
+    } catch (error) {
+      report(error);
+    }
+  }
+
+  async function importWav() {
+    importingWav = true;
+    try {
+      const path = await pickPath("wav");
+      if (path) await send({ command: "import_wav", path });
+      else importingWav = false;
+    } catch (error) {
+      importingWav = false;
       report(error);
     }
   }
@@ -388,7 +444,10 @@
     <section class="panel generator" aria-labelledby="generate-heading">
       <div class="section-heading">
         <h2 id="generate-heading">Generate</h2>
-        <button type="button" onclick={loadPreset} disabled={!ready}>Load preset</button>
+        <div class="heading-actions">
+          <button type="button" onclick={loadGrowlPreset} disabled={!ready || !models.some(item => item.kind === "stable")}>Growl preset</button>
+          <button type="button" onclick={loadPreset} disabled={!ready}>Load preset</button>
+        </div>
       </div>
       <form class="controls" onsubmit={generate}>
         {#if settings}
@@ -426,6 +485,7 @@
         {:else}
           <p class="current muted">{auditionTitle || "No take selected"}</p>
         {/if}
+        {#if previewSeconds}<p class="take-meta">Previewing the first {Math.round(previewSeconds)} seconds</p>{/if}
         <div class="wave">
           <Waveform {peaks} />
           {#if loading || (!selected && !auditionTitle && !previewError)}
@@ -455,10 +515,10 @@
             <details class="take-actions">
               <summary>Take actions</summary>
               <div class="ideas">
-                <button type="button" onclick={restoreTake}>Use settings</button>
+                <button type="button" disabled={!selected.model} onclick={restoreTake}>Use settings</button>
                 <button type="button" onclick={useAsInput} disabled={!models.some(item => item.kind === "dance")}>Use as input</button>
                 <button type="button" onclick={() => exportTake(false)}>Save WAV</button>
-                <button type="button" onclick={() => exportTake(true)}>Save preset</button>
+                <button type="button" disabled={!selected.model} onclick={() => exportTake(true)}>Save preset</button>
                 <button type="button" onclick={locate}>Show in Finder</button>
               </div>
             </details>
@@ -477,7 +537,12 @@
 
       <section class="panel takes" aria-labelledby="takes-heading">
         <div class="takes-header">
-          <h2 id="takes-heading">Takes</h2>
+          <div class="heading-actions">
+            <h2 id="takes-heading">Takes</h2>
+            <button type="button" disabled={!ready || importingWav} onclick={importWav}>
+              {importingWav ? "Importing…" : "Import WAV"}
+            </button>
+          </div>
           <div class="filter" aria-label="Filter takes">
             <button type="button" aria-pressed={takeView === "recent"} onclick={() => takeView = "recent"}>Recent</button>
             <button type="button" aria-pressed={takeView === "latest"} onclick={() => takeView = "latest"}>Latest batch</button>

@@ -23,7 +23,6 @@
     { id: "drums", label: "Drum one-shot", kind: "tiny", mode: "Generation" },
   ];
   const ideas = {
-    Growl: "A single aggressive modern dubstep bass growl, deep sub, vowel movement, tight distorted midrange, dry and isolated.",
     Reese: "One dark sustained wide reese bass one-shot, detuned saws, throbbing stereo mids and a clean sub, dry and isolated.",
     Metallic: "One short metallic neuro bass stab with a sharp transient and a twisting resonant tail, dry and isolated.",
   };

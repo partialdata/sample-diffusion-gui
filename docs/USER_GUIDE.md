@@ -14,11 +14,11 @@ For a fresh checkout, follow the [Apple Silicon setup](../README.md#apple-silico
 
 ## Open Vextra Studio
 
-With the [Studio development environment](../README.md#vextra-studio-development) set up, run `bash scripts/desktop-dev.sh dev` from the project folder.
+With the [Studio environment](../README.md#vextra-studio-development) set up, double-click **Open Vextra.command** in Finder. It builds the local app on first use and starts it without a dev server. Run `bash scripts/desktop-dev.sh app` to rebuild the launcher’s app after updating Studio.
 
 | Workflow | How to use it |
 | --- | --- |
-| **Text to sound** | Choose Stable Audio 3, enter a prompt, and set the duration. **Growl**, **Reese**, and **Metallic** fill in example prompts. |
+| **Text to sound** | Choose Stable Audio 3, enter a prompt, and set the duration. **Growl preset** selects the installed Small SFX profile and sets up a two-second, single-take render. **Reese** and **Metallic** fill in example prompts. |
 | **Checkpoint generation** | Choose a Dance Diffusion checkpoint to generate without a source. |
 | **WAV variation** | Choose a Dance Diffusion checkpoint, then choose or drop a source audio file or folder. You can also use a generated Sine, Square, or Saw tone. **Preview source** loads the exact slice into Preview for playback. |
 | **Blend two sounds** | Choose a Dance Diffusion checkpoint, then add a source and target. Set **Blend count** to `1` for a midpoint or `3` for both endpoints plus a midpoint. Use **Preview source** and **Preview target** to audition the slices. |
@@ -29,6 +29,8 @@ Click **Generate sound**. **Advanced** holds the sampler, steps, backend, batch 
 The bars beside the render status move while a job is active. The text shows the current stage and how many WAVs are saved when the renderer reports a total. Click the backend badge in the top right for system details. Opening it or clicking **Refresh** takes a single sample of CPU and resident memory for the renderer and its child processes.
 
 Click **Play** in Preview after the waveform loads. Drag the seek slider or use its arrow keys to move through the take. Name a take and click **Keep** to store its WAV in `takes/`. **Take actions** has **Use settings**, **Use as input**, **Save WAV**, **Save preset**, and **Show in Finder**. Use **Load preset** in Generate to restore a saved preset. Expand **Import checkpoint** below Generate to import a local Dance Diffusion `.ckpt`.
+
+Use **Import WAV** in **Takes** to copy an older or external WAV into **Keepers**. **Use as input** sends that copy to WAV variation. Large files get a short preview, while reuse and export use the full WAV.
 
 The original desktop remains available from `bash start_unix.sh`. The controls described below refer to that interface.
 
