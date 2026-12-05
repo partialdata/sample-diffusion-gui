@@ -68,6 +68,10 @@ def read_ema_weights(path: Path):
 
 def load_dance_diffusion(path: Path, backend: InferenceDevice, *, model=None):
     weights, attention = read_ema_weights(path)
+    return place_dance_diffusion(weights, attention, backend, model=model)
+
+
+def place_dance_diffusion(weights, attention, backend: InferenceDevice, *, model=None):
     if model is None:
         model = DiffusionAttnUnet1D(SimpleNamespace(latent_dim=0), n_attn_layers=attention)
     try:
@@ -94,6 +98,13 @@ def read_audio(path: Path, *, frames: int, sample_rate: int, crop_offset: int = 
     return audio.expand(2, -1).contiguous()
 
 
+def crash_coefficients(times):
+    sigmas = (times * (math.pi / 2)).sin().square()
+    alphas = (1 - sigmas.square()).clamp_min(0).sqrt()
+    timesteps = torch.atan2(sigmas, alphas) * (2 / math.pi)
+    return timesteps, alphas, sigmas
+
+
 def _crash_schedule(backend: InferenceDevice, steps: int, noise_level: float | None = None):
     if steps < 1:
         raise ValueError("Steps must be positive.")
@@ -101,9 +112,7 @@ def _crash_schedule(backend: InferenceDevice, steps: int, noise_level: float | N
         raise ValueError("Noise level must be greater than zero and at most one.")
 
     times = torch.linspace(1, 0, steps + 1, dtype=backend.dtype, device=backend.device)
-    sigmas = (times * (math.pi / 2)).sin().square()
-    alphas = (1 - sigmas.square()).clamp_min(0).sqrt()
-    timesteps = torch.atan2(sigmas, alphas) * (2 / math.pi)
+    timesteps, alphas, sigmas = crash_coefficients(times)
     if noise_level is not None and noise_level < 1:
         # The legacy variation path starts at the first discrete timestep below the requested level.
         start = int((timesteps >= noise_level).sum().item())

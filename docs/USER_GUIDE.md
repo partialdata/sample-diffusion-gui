@@ -90,6 +90,22 @@ To blend two compatible Dance Diffusion checkpoints, choose a **Secondary Model*
 - **Stable Audio 3.** Keep the checkpoint, model config, and T5Gemma encoder files together in the appropriate model folder. The optional uv runtime and model folder names are listed in the [Stable Audio setup](../README.md#generate-sound-effects-from-a-text-prompt).
 - **Tiny Audio Diffusion.** Keep each drum checkpoint with its matching `config.yaml` under `models/tiny-audio-diffusion/`. Restart Vextra after installing model files manually.
 
+## Try an experimental local fine-tune
+
+Put a small set of WAVs you have permission to train on directly inside a folder under `datasets/`. This terminal workflow fine-tunes the output block of an existing Dance Diffusion checkpoint. The rest of the model is frozen, and the run uses the local PyTorch environment with telemetry disabled.
+
+For a 48 kHz GWF checkpoint with 65,536-frame chunks, run this from the project root:
+
+```sh
+bash scripts/uv-local.sh run --offline --locked python -m scripts.finetune_sample \
+  models/gwf-440k_48000_65536.ckpt datasets/my-bass-wavs training_checkpoints/my-bass-test \
+  --device mps --sample-rate 48000 --frames 65536 --steps 2
+```
+
+Run the same command with `--steps 4 --resume --export` to continue from the saved second step and write an inference `.ckpt`. The step count is the total, so this resumes for two more updates. Keep the input WAVs, initial model, seed, learning rate, audio format, and backend the same when resuming. The run writes `state.pt` after each completed update. Import the exported `.ckpt` through **Importer** using the same sample rate and chunk size.
+
+Use the two- and four-step runs to check that the training workflow works. Judge sound quality with longer runs and a broader dataset.
+
 ## Troubleshooting
 
 | What you see or hear | What to check |

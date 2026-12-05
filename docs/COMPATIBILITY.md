@@ -13,11 +13,11 @@ Verified December 4, 2026 on an M4 Max with macOS 27.2.1. The locked setup succe
 | Stable Audio 3 Small SFX | The post-trained checkpoint generated a two-second, non-silent stereo 44.1 kHz WAV through the desktop Growl preset on MPS. The preset used eight Ping-pong steps and guidance 1. The local checkpoint matches the hashes published for Hugging Face revision `05ca3857881c94a2b84026b1111c537d78f5f9f0`. |
 | Desktop app | A native Tk integration run on the M4 Max used the verified trained checkpoint for generation, variation, interpolation, and batch rendering on MPS. It also exercised model blending with two loads of the same checkpoint, trimming, source selection from Preview, and WAV export. |
 | Windows | Existing CUDA code is preserved. The RTX 5090 needs a compatible official Blackwell wheel and driver. Windows is outside this macOS lock and awaits a separate lock profile and hardware validation. |
-| Training | Deferred until inference is stable |
+| Training | Experimental output-block fine-tuning of a local Dance Diffusion checkpoint worked on MPS in float32. The original full-model training workflow remains unverified in the macOS runtime. |
 
 TorchAudio 2.11.1 supports Torch 2.11 and later. Its file I/O uses TorchCodec. The Phase 2 WAV check uses SoundFile and validates TorchAudio resampling independently.
 
-The in-memory PCM16 stereo WAV round trip, TorchAudio resampling, FFmpeg 9.0.1 decoding, and SDL dummy mixer checks passed. A later desktop test used CoreAudio and confirmed the playback channel was active while auditioning a cropped input. The desktop uses native file pickers, audio drop targets, and the V_CRASH schedule with a choice of DDIM or V_IPLMS. The remaining sampler choices and training workflow await restoration or validation.
+The in-memory PCM16 stereo WAV round trip, TorchAudio resampling, FFmpeg 9.0.1 decoding, and SDL dummy mixer checks passed. A later desktop test used CoreAudio and confirmed the playback channel was active while auditioning a cropped input. The desktop uses native file pickers, audio drop targets, and the V_CRASH schedule with a choice of DDIM or V_IPLMS. The remaining sampler choices and the legacy full-model trainer await restoration or validation.
 
 Headless variation and interpolation passed the synthetic CPU and MPS tests. Both CLI modes also ran on MPS with the original U-Net and synthetic weights, producing 32,768-frame stereo PCM16 WAVs at 48 kHz from 24 kHz inputs. Audio decoding and resampling run on CPU before the model runs on the selected device.
 
@@ -36,3 +36,7 @@ A native desktop test verified that a Small SFX render on MPS appeared in Histor
 Two consecutive desktop renders with the same Small SFX checkpoint and seed reused one Metal worker and produced identical WAVs. Closing the desktop released the worker. A separate native MPS test confirmed that stopping a batch kept its completed WAV and that switching checkpoints loaded a new worker.
 
 During an active Small SFX batch, the native window Close action stopped the job, preserved the completed WAV and its History entry, and released the worker. In a separate forced-crash test, killing the controlling process during inference caused the Metal worker to exit and remove its temporary staging folder. The completed WAV remained readable.
+
+A fresh checkout of `c3a8688` installed both locked uv environments with its own Python and caches. The environment check passed with generic MPS fallback disabled. With the existing local Small SFX model made available to that checkout, the native desktop generated a non-silent two-second stereo WAV on MPS.
+
+The local fine-tuning prototype used three Vextra-generated WAVs and the GWF output block. It saved after two MPS updates and resumed in a new process through step four. Output-block weights, Adam state, and the random generator state exactly matched an uninterrupted four-step run. The exported checkpoint loaded through the normal inference path and rendered a stereo 48 kHz WAV on MPS. This test verifies the training and resume path. See the [fine-tuning instructions](USER_GUIDE.md#try-an-experimental-local-fine-tune).

@@ -58,6 +58,8 @@ bash scripts/uv-local.sh run --offline --locked python -m scripts.benchmark_rend
 
 Use `--device mps` for a Metal-only run or add `--json` to capture the per-phase measurements. See the [benchmark method and results](docs/BENCHMARKS.md).
 
+The [experimental fine-tuning workflow](docs/USER_GUIDE.md#try-an-experimental-local-fine-tune) trains the output block of a local Dance Diffusion checkpoint on Apple Silicon and supports saving and resuming from project-local state.
+
 ### Original toolkit features
 
 Includes additional features such as:<br>
