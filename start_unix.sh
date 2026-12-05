@@ -4,11 +4,13 @@
 # change the variables in webui-user.sh instead #
 #################################################
 
-# Keep macOS development on the project-local, locked setup path.
 if [[ "$(uname -s)" == Darwin ]]; then
-    echo "For the Apple Silicon environment, run bash scripts/setup-macos.sh from the repository root." >&2
-    echo "See README.md for the environment check and current GUI status." >&2
-    exit 1
+    project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+    if [[ ! -x "$project_dir/.venv/bin/python" ]]; then
+        echo "Run bash scripts/setup-macos.sh from the repository root first." >&2
+        exit 1
+    fi
+    exec bash "$project_dir/scripts/uv-local.sh" run --offline --no-sync python main_gui.py "$@"
 fi
 
 # Set defaults

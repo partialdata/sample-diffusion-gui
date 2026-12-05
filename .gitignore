@@ -80,3 +80,6 @@ log.txt
 *.pt
 *.pth
 *.safetensors
+/config/local-settings.json
+/config/local-settings.tmp
+/config/local-pysimplegui.json

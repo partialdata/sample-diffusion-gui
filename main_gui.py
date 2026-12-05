@@ -1,181 +1,323 @@
+"""Vextra's desktop controls for native Dance Diffusion inference."""
+
+import json
+import logging
+from pathlib import Path
+import shutil
+import tempfile
+from threading import Thread
+from tkinter import filedialog
+
 import PySimpleGUI as sg
-import os
-from utility.gui import get_themed_icon
+import yaml
+
+from utility.device import BACKENDS
+from utility.inference import native_frames, write_wav
+from utility.render import MODES, ROOT, create_job, filename_part, import_checkpoint, render, waveform
+from utility.tiny_audio import installed_tiny_models
+
+SETTINGS = ROOT / "config" / "local-settings.json"
+DEFAULTS = {
+    "model": "", "device": "auto", "mode": "Generation",
+    "output_path": "output", "batch_loop": "1", "batch_size": "1", "custom_batch_name": "",
+    "sample_rate": "48000", "chunk_size": "65536", "seed": "-1", "secondary_model": "", "merge_ratio": "0.5",
+    "steps": "32", "noise_level": "0.7", "interpolations_linear": "3", "crop_offset": "0",
+    "audio_source": "", "audio_source_folder": "", "audio_target": "", "tame": True, "normalize": True,
+    "gen_wave": "None", "gen_keys": "C4, C5, C6", "gen_amp": "25",
+}
 
 
-version = '0.8.1'
-
-splash = sg.Window('Window Title', [[sg.Image(filename='utility/data/splash.png')]], transparent_color=sg.theme_background_color(), no_titlebar=True, keep_on_top=True)
-splash.read(timeout=0)
-
-from utility.gui import *
-from utility.constants import *
-from diffusion_library.sampler import SamplerType
-from diffusion_library.scheduler import SchedulerType
-
-sg.theme(load_theme())   # Add a touch of color
-sg.set_options(font='Helvetica 10')
-sg.set_options(suppress_raise_key_errors=False, suppress_error_popups=True, suppress_key_guessing=True)
-
-from utility.elements import CustomFolderBrowse, CustomFileBrowse
-
-disabled_modes = ["Inpainting", "Extension"]
-modes = [x for x in RequestType._member_names_ if x not in disabled_modes]
-
-tree_layout = [
-                [sg.Button('', key='Play', font='Helvetica 20', image_data=TOP_PLAY, button_color=sg.theme_background_color(), border_width=0), sg.Button('', key='Save', font='Helvetica 20', image_data=TOP_SAVE, button_color=sg.theme_background_color(), border_width=0), sg.Button('', key='Locate', font='Helvetica 20', image_data=TOP_FOLDER, button_color=sg.theme_background_color(), border_width=0), sg.Button('Load As Input'), sg.T('Preview Volume: '), sg.Slider(range=(0, 100), orientation='h', size=(50, 20), enable_events=True, key="-VOLUME-", default_value=100, disable_number_display=True)],
-                [sg.Tree(data=sg.TreeData(), key='file_tree', headings=[], auto_size_columns=True, enable_events=True, show_expanded=True, expand_x=True, expand_y=True, row_height=30)]
-                ]
-
-settings_main = sg.Column([
-                    [sg.T('Model File', tooltip='Path to the model checkpoint file to be used.'), sg.Combo([], key='model', default_value='', enable_events=True, size=(30,0))],
-                    [sg.T('Mode', tooltip='The mode of operation'), sg.Combo(modes, default_value=default_settings['mode'], key='mode')],
-                    [sg.T('Output Path', tooltip='Path for output renders.'), sg.InputText('output', key='output_path'), CustomFolderBrowse()],
-                    [sg.T('Batch Loop', tooltip='The number of times the internal batch size will loop.'), sg.InputText('1', key='batch_loop', size=(8,0), enable_events=True)],
-                    [sg.T('Internal Batch Size', tooltip='The maximal number of samples to be produced per batch.'), sg.InputText(default_settings['batch_size'], key='batch_size', size=(15,0), enable_events=True), sg.T('Total output files: 1', tooltip='Batch Loop * Internal Batch Size', key='batch_viewer', text_color='yellow')],
-                    [sg.T('Custom Batch Name', tooltip='Custom batch name for filenames.'), sg.InputText('', key='custom_batch_name', size=(15,0), enable_events=True)],
-                    [sg.T('Sample Rate', tooltip='  The samplerate the model was trained on.'), sg.InputText(default_settings['sample_rate'], key='sample_rate', size=(8,0), enable_events=True)],
-                    [sg.T('Chunk Size', tooltip='The native chunk size of the model.'), sg.InputText(default_settings['chunk_size'], key='chunk_size', size=(8,0), enable_events=True), sg.T('', key='total_seconds')],
-                    [sg.T('Seed', tooltip='The seed used for reproducable outputs. -1 for random seed.'), sg.InputText(default_settings['seed'], key='seed', size=(8,0))],
-                    [sg.T('Secondary Model File', tooltip='Secondary model file used for merging.'), sg.Combo([], key='secondary_model', default_value='None', enable_events=True, size=(30,0))],
-                    [sg.T('Secondary Merge Ratio', tooltip='Merge ratio for model merging [A-B] -> [0-1]'), sg.InputText('0.5', key='merge_ratio', size=(5,0), enable_events=True)],                    
-                    ], scrollable=True, vertical_scroll_only=True, expand_x=True, expand_y=True)
-
-settings_add = sg.Column([
-                    [sg.T('Input Audio Path', key='ipathtext', tooltip='Path to audio (used for variations & interpolations).'), sg.Button('❌', key='clear_audio_source', button_color=sg.theme_background_color(), border_width=0), sg.InputText(default_settings['audio_source'], key='audio_source', disabled_readonly_background_color='DarkGrey'), CustomFileBrowse(file_types=(("Audio Files", ".wav .flac"),)), sg.Button('', image_data=get_themed_icon(DROP_ICON), key='drop_source', button_color=sg.theme_background_color(), border_width=0)],
-                    [sg.T('Input Folder Path', key='fpathtext', tooltip='Path to folder containing audio (used for variations & interpolations).'), sg.Button('❌', key='clear_audio_source_folder', button_color=sg.theme_background_color(), border_width=0), sg.InputText(default_settings['audio_source_folder'], key='audio_source_folder', disabled_readonly_background_color='DarkGrey'), CustomFolderBrowse()],
-                    [sg.T('Generate Wave Input', tooltip='Generate wave for input (used for variations & interpolations).'), sg.Combo(['Sine', 'Square', 'Saw', 'None'], default_value=default_settings['gen_wave'], key='gen_wave', enable_events=True)],
-                    [sg.T('Generate Wave Keys', tooltip='Key schedule for the wave generation. (Separate by , !)'), sg.InputText(default_settings['gen_keys'], key='gen_keys'), sg.Button('', key='Preview Keys', image_data=get_themed_icon(TOP_PLAY), button_color=sg.theme_background_color(), border_width=0)],
-                    [sg.T('Generate Wave Amplitude', tooltip='Amp for the generated wave.'), sg.InputText(default_settings['gen_amp'], key='gen_amp', size=(15,0))],
-                    [sg.T('Interp Audio Target Path', tooltip='Path to the audio target (used for interpolations).'), sg.Button('❌', key='clear_audio_target', button_color=sg.theme_background_color(), border_width=0), sg.InputText(default_settings['audio_target'], key='audio_target'), CustomFileBrowse(file_types=(("Audio Files", ".wav .flac"),)), sg.Button('', image_data=get_themed_icon(DROP_ICON), key='drop_target', button_color=sg.theme_background_color(), border_width=0)],
-                    [sg.T('Interp Steps', tooltip='The number of interpolations.'), sg.InputText(default_settings['interpolations_linear'], key='interpolations_linear', size=(5,0))],
-                    [sg.Checkbox('Use Autocast', default=default_settings['use_autocast'], key='use_autocast', tooltip='Autocasting automatically chooses the precision for GPU operations to improve performance while maintaining accuracy.'), sg.T('Crop Offset'), sg.Input(tooltip='The starting sample offset to crop input audio to. Use -1 for random cropping.', key='crop_offset', default_text=default_settings['crop_offset'])],
-                    [sg.Checkbox('Tame', default=default_settings['tame'], key='tame', tooltip='Decrease output by 3db, then clip.'), sg.Checkbox('Keep Start', default=default_settings['keep_start'], key='keep_start', tooltip='Keep beginning of audio provided(only applies to mode Extension).')],
-                    [sg.T('Noise Level', tooltip='The noise level (used for variations & interpolations).'), sg.InputText(default_settings['noise_level'], key='noise_level', size=(15,0))],
-                    ], scrollable=True, vertical_scroll_only=True, expand_x=True, expand_y=True)
+def load_settings():
+    settings = DEFAULTS.copy()
+    try:
+        saved = json.loads(SETTINGS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return settings
+    if isinstance(saved, dict):
+        for key, default in DEFAULTS.items():
+            if type(saved.get(key)) is type(default):
+                settings[key] = saved[key]
+    return settings
 
 
-
-settings_sampler = sg.Column([
-                    [sg.T('Steps', tooltip='The number of steps for the sampler.'), sg.InputText(default_settings['steps'], key='steps', size=(15,0))],
-                    [sg.T('Sampler', tooltip='The sampler used for the diffusion model.'), sg.Combo(SamplerType._member_names_, default_value=default_settings['sampler'], key='sampler')],
-                    [sg.T('Schedule', tooltip='The schedule used for the sampler.'), sg.Combo(SchedulerType._member_names_, default_value=default_settings['schedule'], key='schedule')],
-                    [sg.T('DDIM-ETA'), sg.InputText('0', key='ddim_eta', size=(5,0))],
-                    [sg.T('Resamples'), sg.InputText(default_settings['resamples'], key='resamples', size=(5,0), tooltip='Number of resampling steps in conventional samplers for inpainting.')],
-                    #[sg.Checkbox('K-Alt Sigma Function', default=False, key='alt_sigma', enable_events=True)],
-                    [sg.T('K-Sigma Min', key='smintext'), sg.InputText('0.01', key='sigma_min', size=(7,0), disabled_readonly_background_color='DarkGrey')],
-                    [sg.T('K-Sigma Max', key='smaxtext'), sg.InputText('50', key='sigma_max', size=(7,0), disabled_readonly_background_color='DarkGrey')],
-                    [sg.T('K-RHO'), sg.InputText('7', key='rho', size=(5,0))],
-                    #[sg.T('K-adaptive-RTOL'), sg.InputText('0.01', key='rtol', size=(5,0))],
-                    #[sg.T('K-adaptive-ATOL'), sg.InputText('0.01', key='atol', size=(5,0))],
-                    ], scrollable=True, vertical_scroll_only=True, expand_x=True, expand_y=True)
-
-tabs = [sg.TabGroup([[sg.Tab('Main Settings', [[settings_main]], expand_y=False), sg.Tab('Additional Settings', [[settings_add]]), sg.Tab('Sampler Settings', [[settings_sampler]])]], expand_x=True, expand_y=True, key='tab_group')]
-
-loading_gif_img = sg.Image(background_color=sg.theme_background_color(), key='-LOADINGGIF-')
-
-buttons = [sg.Button('Generate'), loading_gif_img]
-
-prog_bar = sg.ProgressBar(100, size=(0, 30), expand_x=True, key='prog_bar')
-
-bottom_column = sg.Column([buttons, [prog_bar]], expand_x=True, expand_y=False)
-
-window = sg.Window(f'Vextra Diffusion Toolkit v{version}', [
-    #[sg.Titlebar(title='', icon='util/data/dtico.png')],
-    [sg.Frame('Preview', tree_layout, expand_x=True, expand_y=True, size=(0,250))],
-    tabs,
-    [bottom_column],
-    [sg.Sizer(0, 10)], 
-    ], finalize=True, icon='utility/data/dtico2.ico', enable_close_attempted_event=True, resizable=True, size=(700,750), keep_on_top=get_config_value('stay_on_top'))
-
-window.set_min_size((670,615))
-splash.close()
-window['file_tree'].bind('<Double-Button-1>', '_double_clicked')
-window['-LOADINGGIF-'].update(visible=False)
-
-def prog_callback(*args):
-    args = args[0]
-    prog_bar.update(current_count=args['value'], max=args['max'])
-
-hijack_tqdm(prog_callback)
-
-# init
-exts = load_extensions(window)
-load_settings(window)
-refresh_models(window)
-set_total_output(window)
-set_total_seconds(window)
-prog_bar.update_bar(100, 100)
-if os.path.exists('./tmp'):
-    print('Removing tmp folder.')
-    shutil.rmtree('./tmp', ignore_errors=True)
-curprog = 100
-
-while True:
-    event, values = window.read(timeout=10)
-    loading_gif_img.update_animation(LOADING_GIF_B64, time_between_frames=50)
+def save_settings(values):
+    settings = {key: values[key] for key in DEFAULTS if key in values}
+    temp = SETTINGS.with_suffix(".tmp")
+    temp.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    temp.replace(SETTINGS)
 
 
-
-    if event in (sg.WINDOW_CLOSE_ATTEMPTED_EVENT, 'Exit'):
-        save_settings(values)
-        break
+def model_choices(folder):
+    return sorted(path.name for path in folder.glob("*.ckpt") if path.is_file())
 
 
+def all_model_choices(folder):
+    return [*model_choices(folder), *installed_tiny_models(folder)]
 
-    if event.startswith('clear_'):
-        window[event.replace('clear_', '')].update(value='')
 
-    if event == 'drop_source':
-        result = show_drop_window(window, 'audio_source')
+def build_window(model_folder, *, visible=True):
+    config = yaml.safe_load((ROOT / "config" / "guiconfig.yaml").read_text(encoding="utf-8"))
+    settings = load_settings()
+    dance_models = model_choices(model_folder)
+    models = all_model_choices(model_folder)
+    for key, choices in (("model", ["", *models]), ("secondary_model", ["", *dance_models]),
+                         ("device", BACKENDS), ("mode", MODES), ("gen_wave", ("None", "Sine", "Square", "Saw"))):
+        if settings[key] not in choices:
+            settings[key] = DEFAULTS[key]
+    sg.set_options(
+        font=("Helvetica", 11),
+        user_settings_path=str(ROOT / "config"),
+        pysimplegui_settings_path=str(ROOT / "config"),
+        pysimplegui_settings_filename="local-pysimplegui.json",
+    )
+    theme = config["theme"]
+    if theme == "Custom":
+        sg.theme_add_new("Custom", {key: config[key] for key in (
+            "BACKGROUND", "TEXT", "INPUT", "TEXT_INPUT", "SCROLL", "BUTTON",
+            "PROGRESS", "BORDER", "SLIDER_DEPTH", "PROGRESS_DEPTH",
+        )})
+    sg.theme(theme)
 
-    if event == 'drop_target':
-        result = show_drop_window(window, 'audio_target')
+    def field(label, key, width=12):
+        return [sg.Text(label), sg.Input(settings[key], key=key, size=(width, 1))]
 
-    if event == 'Generate':
-        show_save_window(window, values)
+    def path_field(label, key, folder=False):
+        if folder:
+            picker = sg.FolderBrowse("Choose Folder…", target=key)
+        else:
+            picker = sg.FileBrowse("Choose Audio File…", target=key)
+        return [*field(label, key, 36), picker]
 
-    if event == 'Import Model':
-        load_model(window)
+    def choice(label, key, choices):
+        return [sg.Text(label), sg.Combo(choices, default_value=settings[key], key=key,
+                                       readonly=True, enable_events=True, size=(28, 1))]
 
-    if event == 'alt_sigma':
-        update_sigma(window, bool(values['alt_sigma']))
+    main = [
+        choice("Model File", "model", ["", *models]),
+        choice("Mode", "mode", MODES),
+        choice("Compute Backend", "device", BACKENDS),
+        path_field("Output Path", "output_path", folder=True),
+        [*field("Batch Loop", "batch_loop"), *field("Internal Batch Size", "batch_size")],
+        field("Custom Batch Name", "custom_batch_name", 25),
+        [*field("Sample Rate", "sample_rate"), *field("Chunk Size", "chunk_size")],
+        field("Seed (-1 for random)", "seed"),
+        choice("Secondary Model", "secondary_model", ["", *dance_models]),
+        field("Secondary Merge Ratio", "merge_ratio"),
+    ]
+    audio = [
+        path_field("Input Audio Path", "audio_source"),
+        path_field("Input Folder for Variation (if no file)", "audio_source_folder", folder=True),
+        choice("Generate Wave Input", "gen_wave", ("None", "Sine", "Square", "Saw")),
+        [*field("Wave Notes", "gen_keys", 23), sg.Button("Preview Keys")],
+        field("Wave Amplitude (%)", "gen_amp"),
+        path_field("Interpolation Target", "audio_target"),
+        [*field("Interpolation Count", "interpolations_linear"), *field("Crop Offset", "crop_offset")],
+        [*field("Noise Level", "noise_level"),
+         sg.Checkbox("Normalize WAV", default=settings["normalize"], key="normalize",
+                     tooltip="Adjust peak level for easier auditioning while preserving stereo balance."),
+         sg.Checkbox("Extra headroom", default=settings["tame"], key="tame",
+                     tooltip="Use a −3 dBFS peak with normalization, or reduce raw output by 6 dB.")],
+    ]
+    sampler = [field("Steps", "steps"), [sg.Text("", key="sampler_text")]]
+    importer = [
+        [sg.Text("Import a Dance Diffusion checkpoint into this project's models folder.")],
+        [sg.Text("Checkpoint"), sg.Input(key="import_path", size=(35, 1)), sg.FileBrowse(target="import_path")],
+        [sg.Text("Model Name"), sg.Input(key="import_name", size=(25, 1))],
+        [sg.Text("Sample Rate"), sg.Input("48000", key="import_rate", size=(10, 1)),
+         sg.Text("Chunk Size"), sg.Input("65536", key="import_frames", size=(10, 1))],
+        [sg.Checkbox("Trim training state", default=True, key="import_trim"), sg.Button("Import")],
+    ]
+    preview = [
+        [sg.Button("Play"), sg.Button("Save"), sg.Button("Locate"), sg.Button("Load As Input"),
+         sg.Text("Volume"), sg.Slider((0, 100), default_value=100, orientation="h", key="volume", enable_events=True)],
+        [sg.Tree(sg.TreeData(), headings=[], key="file_tree", show_expanded=True, num_rows=5,
+                 expand_x=True, expand_y=True, enable_events=True)],
+    ]
+    layout = [
+        [sg.Frame("Preview", preview, expand_x=True, expand_y=True)],
+        [sg.TabGroup([[sg.Tab("Main Settings", main), sg.Tab("Additional Settings", audio),
+                       sg.Tab("Sampler Settings", sampler), sg.Tab("Importer", importer)]], expand_x=True)],
+        [sg.Button("Generate"), sg.Text("Ready", key="status", expand_x=True)],
+    ]
+    window = sg.Window("Vextra Diffusion Toolkit", layout, finalize=True, resizable=True,
+                       keep_on_top=config["stay_on_top"], enable_close_attempted_event=True,
+                       alpha_channel=1 if visible else 0)
+    window["file_tree"].bind("<Double-Button-1>", "_play")
+    set_model_fields(window, settings["model"], model_folder)
+    return window
 
-    if event == 'gen_wave':
-        update_input_path(window, values['gen_wave'] != 'None')
 
-    if event == 'Preview Keys':
-        Thread(target=preview_keys, args=(window, values, )).start()
+def set_model_fields(window, model, model_folder):
+    tiny = installed_tiny_models(model_folder).get(model)
+    window["mode"].update(disabled=bool(tiny))
+    window["secondary_model"].update(disabled=bool(tiny))
+    window["chunk_size"].update(disabled=bool(tiny))
+    window["sample_rate"].update(disabled=bool(tiny))
+    if tiny:
+        window["mode"].update("Generation")
+        window["secondary_model"].update("")
+        window["sample_rate"].update(tiny.sample_rate)
+        window["chunk_size"].update(tiny.frames)
+        window["sampler_text"].update("Tiny Audio Diffusion  •  Linear V-sampling  •  float32")
+        return
 
-    if event == 'model':
-        apply_model_params(window, values['model'])
+    window["sampler_text"].update("Dance Diffusion  •  DDIM / V_CRASH  •  float32")
+    try:
+        _, sample_rate, frames = Path(model).stem.rsplit("_", 2)
+        rate = int(sample_rate)
+        size = native_frames(frames)
+    except ValueError:
+        return
+    if rate > 0:
+        window["sample_rate"].update(rate)
+        window["chunk_size"].update(size)
 
-    if event in ('batch_loop', 'batch_size'):
-        set_total_output(window)
-    if event in ['sample_rate', 'model', 'chunk_size']:
-        set_total_seconds(window)
-    if event == '-VOLUME-':
-        set_volume(values['-VOLUME-'])
 
-    for ext in exts:
-        ext.handle_event_values(event, values)
+def start_job(window, work):
+    def worker():
+        try:
+            result = work()
+        except Exception as error:
+            logging.exception("Background job failed")
+            window.write_event_value("job_result", (None, str(error)))
+        else:
+            window.write_event_value("job_result", (result, None))
 
-    if len(values['file_tree']) > 0:
-        if event in ('file_tree_double_clicked', 'Play'):
-            play_audio(values['file_tree'][0])
+    window["Generate"].update(disabled=True)
+    window["Import"].update(disabled=True)
+    window["status"].update("Starting…")
+    Thread(target=worker, daemon=True).start()
 
-        if event == 'Save':
-            Thread(target=copysave, args=(values, )).start()
 
-        if event == 'Locate':
-            open_in_finder(values['file_tree'][0])
+def show_results(window, files):
+    tree = sg.TreeData()
+    for path in files:
+        tree.insert("", str(path), path.name, [])
+    selection = [str(files[0])] if files else []
+    window["file_tree"].update(values=tree, select_node_keys=selection)
 
-        if event == 'Load As Input':
+
+class AudioPreview:
+    def __init__(self):
+        self.volume = 1.0
+        self.channel = None
+
+    def play(self, path):
+        from pygame import mixer
+        if not mixer.get_init():
+            mixer.init()
+        self.channel = mixer.Channel(0)
+        self.channel.set_volume(self.volume)
+        self.channel.play(mixer.Sound(str(path)))
+
+    def set_volume(self, volume):
+        self.volume = volume
+        if self.channel is not None:
+            self.channel.set_volume(volume)
+
+
+def run_gui():
+    model_folder = ROOT / yaml.safe_load((ROOT / "config" / "guiconfig.yaml").read_text(encoding="utf-8"))["model_folder"]
+    window = build_window(model_folder)
+    preview = AudioPreview()
+    busy = False
+    try:
+        while True:
+            event, values = window.read()
+            if event in (sg.WIN_CLOSED, sg.WINDOW_CLOSE_ATTEMPTED_EVENT):
+                if busy and event != sg.WIN_CLOSED:
+                    window["status"].update("Wait for the current job to finish before closing.")
+                    continue
+                if values:
+                    save_settings(values)
+                break
+            if event == "job_progress":
+                window["status"].update(values[event])
+                continue
+            if event == "job_result":
+                busy = False
+                window["Generate"].update(disabled=False)
+                window["Import"].update(disabled=False)
+                result, error = values[event]
+                if error:
+                    window["status"].update("Job failed")
+                    sg.popup_error(error, title="Vextra")
+                elif isinstance(result, Path):
+                    models = ["", *all_model_choices(model_folder)]
+                    window["model"].update(values=models, value=result.name)
+                    window["secondary_model"].update(values=["", *model_choices(model_folder)])
+                    set_model_fields(window, result.name, model_folder)
+                    window["status"].update(f"Imported {result.name}")
+                else:
+                    backend, files = result
+                    show_results(window, files)
+                    window["status"].update(f"Saved {len(files)} WAV file(s) using {backend}")
+                continue
+
+            selected = values.get("file_tree") or []
             try:
-                window['audio_source'].update(value=values['file_tree'][0])
-                window['mode'].update(value='Variation')
-            except (IndexError, TypeError):
-                pass        
+                if event == "Generate" and not busy:
+                    job = create_job(values, model_folder)
+                    start_job(window, lambda: render(job, lambda text: window.write_event_value("job_progress", text)))
+                    busy = True
+                elif event == "Import" and not busy:
+                    source = Path(values["import_path"])
+                    if not source.is_file() or source.suffix.lower() != ".ckpt":
+                        raise ValueError("Choose a .ckpt file.")
+                    name = filename_part(values["import_name"] or source.stem)
+                    rate, size = int(values["import_rate"]), native_frames(values["import_frames"])
+                    if rate <= 0:
+                        raise ValueError("Sample rate must be positive.")
+                    destination = model_folder / f"{name}_{rate}_{size}.ckpt"
+                    trim = values["import_trim"]
+                    start_job(window, lambda: import_checkpoint(source, destination, trim))
+                    busy = True
+                elif event == "model":
+                    set_model_fields(window, values["model"], model_folder)
+                elif event == "volume":
+                    preview.set_volume(values["volume"] / 100)
+                elif event == "Preview Keys" and values["gen_wave"] != "None":
+                    rate, frames = int(values["sample_rate"]), native_frames(values["chunk_size"])
+                    if rate <= 0:
+                        raise ValueError("Sample rate must be positive.")
+                    audio = waveform(values["gen_keys"], values["gen_wave"], frames, rate, float(values["gen_amp"]))
+                    with tempfile.TemporaryDirectory(dir=ROOT / "tmp") as directory:
+                        path = Path(directory) / "preview.wav"
+                        write_wav(path, audio, rate)
+                        preview.play(path)
+                elif selected:
+                    path = Path(selected[0])
+                    if event in ("Play", "file_tree_play"):
+                        preview.play(path)
+                    elif event == "Save":
+                        destination = filedialog.asksaveasfilename(
+                            parent=window.TKroot, initialfile=path.name, defaultextension=".wav",
+                            filetypes=[("WAV audio", "*.wav")],
+                        )
+                        if destination and Path(destination).resolve() != path.resolve():
+                            shutil.copyfile(path, destination)
+                    elif event == "Locate":
+                        import subprocess
+                        import sys
+                        if sys.platform == "darwin":
+                            subprocess.Popen(["open", "-R", str(path)])
+                        elif sys.platform == "win32":
+                            subprocess.Popen(["explorer", "/select,", str(path)])
+                        else:
+                            subprocess.Popen(["xdg-open", str(path.parent)])
+                    elif event == "Load As Input":
+                        if values["model"] in installed_tiny_models(model_folder):
+                            window["status"].update("Select a Dance Diffusion model to vary an input WAV.")
+                        else:
+                            window["audio_source"].update(str(path))
+                            window["mode"].update("Variation")
+            except (RuntimeError, ValueError, OSError) as error:
+                sg.popup_error(str(error), title="Vextra")
+    finally:
+        window.close()
 
 
-window.close()
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+    (ROOT / "tmp").mkdir(exist_ok=True)
+    run_gui()

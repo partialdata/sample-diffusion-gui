@@ -13,7 +13,15 @@ from library.audio_diffusion.models import DiffusionAttnUnet1D
 from utility.device import InferenceDevice
 
 
-def load_dance_diffusion(path: Path, backend: InferenceDevice, *, model=None):
+def native_frames(value) -> int:
+    frames = int(value)
+    # Thirteen halvings and the deepest upsampler's reflection padding.
+    if frames < 24576 or frames % 8192:
+        raise ValueError("Chunk size must be a multiple of 8192 and at least 24576 frames.")
+    return frames
+
+
+def read_ema_weights(path: Path):
     try:
         checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     except (OSError, RuntimeError, ValueError, EOFError, UnpicklingError) as exc:
@@ -48,6 +56,11 @@ def load_dance_diffusion(path: Path, backend: InferenceDevice, *, model=None):
         ):
             raise ValueError(f"Invalid checkpoint tensor {name!r}.")
 
+    return weights, attention
+
+
+def load_dance_diffusion(path: Path, backend: InferenceDevice, *, model=None):
+    weights, attention = read_ema_weights(path)
     if model is None:
         model = DiffusionAttnUnet1D(SimpleNamespace(latent_dim=0), n_attn_layers=attention)
     try:
@@ -93,7 +106,7 @@ def _crash_schedule(backend: InferenceDevice, steps: int, noise_level: float | N
     return timesteps, alphas, sigmas
 
 
-def _ddim(model, signal, schedule):
+def denoise_ddim(model, signal, schedule):
     timesteps, alphas, sigmas = schedule
     with torch.autocast(device_type=signal.device.type, enabled=False):
         for i in range(len(timesteps) - 1):
@@ -126,7 +139,7 @@ def _place_audio(audio: torch.Tensor, backend: InferenceDevice):
 def generate_ddim(model, backend: InferenceDevice, *, frames: int, steps: int, seed: int, batch_size: int = 1):
     schedule = _crash_schedule(backend, steps)
     noise = _seeded_noise(backend, frames, batch_size, seed)
-    return _ddim(model, noise, schedule)
+    return denoise_ddim(model, noise, schedule)
 
 
 @torch.inference_mode()
@@ -135,7 +148,7 @@ def vary_ddim(model, backend: InferenceDevice, source, *, steps, seed, noise_lev
     source = _place_audio(source, backend)
     noise = _seeded_noise(backend, source.shape[-1], batch_size, seed)
     _, alphas, sigmas = schedule
-    return _ddim(model, source.unsqueeze(0) * alphas[0] + noise * sigmas[0], schedule)
+    return denoise_ddim(model, source.unsqueeze(0) * alphas[0] + noise * sigmas[0], schedule)
 
 
 def _slerp(source, target, position):
@@ -157,16 +170,23 @@ def _slerp(source, target, position):
 
 @torch.inference_mode()
 def interpolate_ddim(model, backend: InferenceDevice, source, target, *, steps, noise_level, position):
-    if not 0 <= position <= 1:
-        raise ValueError("Interpolation position must be between zero and one.")
+    return interpolate_positions_ddim(
+        model, backend, source, target, steps=steps, noise_level=noise_level, positions=(position,),
+    )
+
+
+@torch.inference_mode()
+def interpolate_positions_ddim(model, backend: InferenceDevice, source, target, *, steps, noise_level, positions):
+    if not positions or any(not 0 <= p <= 1 for p in positions):
+        raise ValueError("Interpolation positions must be between zero and one.")
     schedule = _crash_schedule(backend, steps, noise_level)
     source = _place_audio(source, backend)
     target = _place_audio(target, backend)
     if source.shape != target.shape:
         raise ValueError("Source and target audio must have the same shape.")
-    inverted = _ddim(model, torch.stack((source, target)), tuple(part.flip((0,)) for part in schedule))
-    mixed = _slerp(inverted[0], inverted[1], position)
-    return _ddim(model, mixed.unsqueeze(0), schedule)
+    inverted = denoise_ddim(model, torch.stack((source, target)), tuple(part.flip((0,)) for part in schedule))
+    mixed = torch.stack([_slerp(inverted[0], inverted[1], p) for p in positions])
+    return denoise_ddim(model, mixed, schedule)
 
 
 def write_wav(path: Path, signal: torch.Tensor, sample_rate: int) -> None:

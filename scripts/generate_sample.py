@@ -9,6 +9,7 @@ from utility.inference import (
     generate_ddim,
     interpolate_ddim,
     load_dance_diffusion,
+    native_frames,
     read_audio,
     vary_ddim,
     write_wav,
@@ -33,11 +34,10 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     if min(args.sample_rate, args.steps) < 1 or not 0 <= args.seed <= 2**63 - 1:
         parser.error("sample rate, steps, or seed out of range")
-    # The original 14-stage model downsamples 13 times. Its deepest upsampler
-    # needs at least three frames for reflection padding.
-    stride = 2**13
-    if args.frames < 3 * stride or args.frames % stride:
-        parser.error("frames must be a multiple of 8192 and at least 24576")
+    try:
+        native_frames(args.frames)
+    except ValueError as error:
+        parser.error(str(error))
     if args.output.exists():
         parser.error(f"Output already exists: {args.output}")
     if args.target is not None and args.source is None:

@@ -139,8 +139,8 @@ prGreen("Starting launch script...")
 if __name__ == "__main__":
     if platform == "darwin":
         sys.exit(
-            "For the Apple Silicon environment, run bash scripts/setup-macos.sh "
-            "from the repository root. See README.md for current GUI status."
+            "On Apple Silicon, run bash scripts/setup-macos.sh, then "
+            "bash start_unix.sh from the repository root."
         )
 
     # INSTALL

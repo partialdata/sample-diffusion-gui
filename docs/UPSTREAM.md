@@ -11,3 +11,5 @@ Use these exact source baselines when restoring the inference integration. The h
 | k-diffusion samplers | [0c6cc822e050e59d3e59128c57d350074969b267](https://github.com/crowsonkb/k-diffusion/tree/0c6cc822e050e59d3e59128c57d350074969b267) |
 
 Preserve license notices when incorporating code. The Vextra baseline has README credits but no checked-in license text. Confirm the authoritative notice before redistribution. Code and checkpoint licenses are separate.
+
+The Tiny drum engine uses the published `audio-diffusion-pytorch==0.1.3` and `a-unet==0.0.16` packages and the configuration and linear V-sampling schedule documented by [Christopher Landschoot's Tiny Audio Diffusion](https://github.com/crlandsc/tiny-audio-diffusion). That project credits Flavio Schneider and Archinet. Vextra reads the published configs as data and loads the EMA network tensors without importing the upstream training notebook.

@@ -8,13 +8,14 @@ Verified December 4, 2026 on an M4 Max with macOS 27.2.1. The locked setup succe
 | --- | --- |
 | Apple Silicon | Native Python and PyTorch, Tcl/Tk, a model-free Metal convolution, and audio dependencies |
 | Headless inference | CPU and MPS validated with synthetic weights. The original 14-stage U-Net also completed generation, variation, and interpolation on MPS with Harmonai's trained `jmann-small-190k` checkpoint. |
-| Legacy app | GUI startup and workflows still need validation. |
+| Tiny Audio Diffusion | Kicks, snares, hi-hats, and percussion generated stereo clips on MPS. The desktop supports Generation for these models at 44.1 kHz and 32,768 frames. |
+| Desktop app | A native Tk integration run on the M4 Max used the verified trained checkpoint for generation, variation, interpolation, and batch rendering on MPS. It also exercised model blending with two loads of the same checkpoint, trimming, source selection from Preview, and WAV export. |
 | Windows | Existing CUDA code is preserved. The RTX 5090 needs a compatible official Blackwell wheel and driver. Windows is outside this macOS lock and awaits a separate lock profile and hardware validation. |
 | Training | Deferred until inference is stable |
 
 TorchAudio 2.11.1 supports Torch 2.11 and later. Its file I/O uses TorchCodec. The Phase 2 WAV check uses SoundFile and validates TorchAudio resampling independently.
 
-The in-memory PCM16 stereo WAV round trip, TorchAudio resampling, FFmpeg 9.0.1 decoding, and SDL dummy mixer checks passed. Host audio playback needs a separate GUI check.
+The in-memory PCM16 stereo WAV round trip, TorchAudio resampling, FFmpeg 9.0.1 decoding, and SDL dummy mixer checks passed. GUI playback also used the dummy mixer. Physical audio playback still needs a manual check. The desktop path currently uses native file pickers and the DDIM / V_CRASH sampler pair. The other original sampler choices, drag-and-drop popup, and training workflow await restoration or validation.
 
 Headless variation and interpolation passed the synthetic CPU and MPS tests. Both CLI modes also ran on MPS with the original U-Net and synthetic weights, producing 32,768-frame stereo PCM16 WAVs at 48 kHz from 24 kHz inputs. Audio decoding and resampling run on CPU before the model runs on the selected device.
 

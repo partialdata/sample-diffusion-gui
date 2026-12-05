@@ -15,7 +15,9 @@ Use `scripts/uv-local.sh` for this project's uv commands so Python, its packages
 
 Local setup data lives in `.venv/`, `.uv-python/`, `.uv-cache/`, and `tmp/`. These are disposable and can be removed when retiring the checkout. Keep personal checkpoints in `models/`, data in `datasets/`, and generated audio in `output/`. Back those up separately if needed.
 
-The legacy launcher directs macOS users to this setup. The headless preview has been validated with Harmonai's trained `jmann-small-190k` checkpoint. GUI startup is pending validation. See [Compatibility](docs/COMPATIBILITY.md) and [Upstream source](docs/UPSTREAM.md).
+After setup, open the desktop app with `bash start_unix.sh`. Select a checkpoint from the Model File list or add a local `.ckpt` using the Importer tab. Choose **mps** in Compute Backend to require Metal, then select a mode and click **Generate**. Use the Additional Settings tab to choose source and target audio. The Preview panel selects the first generated WAV so you can play or export it. **Normalize WAV** improves the audition level and is enabled by default. Disable it to preserve raw output levels, and disable **Extra headroom** for unity gain. Application preferences live in the checkout's `config/local-settings.json`.
+
+The desktop and headless Dance Diffusion modes use deterministic DDIM with the V_CRASH schedule. The desktop also lists the four downloaded Tiny Audio Diffusion drum models for Generation. Select a Tiny model to use its native 44.1 kHz, 32,768-frame format and linear sampling schedule. Keep each Tiny checkpoint paired with its original `config.yaml` under `models/tiny-audio-diffusion/`. See [Compatibility](docs/COMPATIBILITY.md) and [Upstream source](docs/UPSTREAM.md).
 
 ### Headless generation preview
 
